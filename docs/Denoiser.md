@@ -1,6 +1,6 @@
 # Path-Tracing Denoisers
 
-The gpu path tracer can denoise its frame with NVIDIA NRD (ReBLUR) or Apple's MetalFX temporal denoised scaler, behind the provider-neutral `Denoiser` interface, and upscale it to output resolution behind the `Upscaler` interface. `--denoiser auto` prefers MetalFX where the platform and device support it, then NRD. A provider that fails falls back to NRD, then to the plain progressive accumulator.
+The gpu path tracer can denoise its frame with NVIDIA NRD (ReBLUR) or Apple's MetalFX temporal denoised scaler, behind the provider-neutral `Denoiser` interface, and upscale it to output resolution with AMD FSR 3.1, behind the `Upscaler` interface. `--denoiser auto` prefers MetalFX where the platform and device support it, then NRD. A provider that fails falls back to NRD, then to the plain progressive accumulator.
 
 ## Reconstruction Providers
 
@@ -12,7 +12,7 @@ A provider that denoises and upscales in one step (MetalFX) is integrated: it se
 * Each split stage falls back on its own: an unavailable denoiser leaves the upscaler on the accumulator, and an unavailable upscaler leaves tone mapping to upsample.
 * While a split upscaler follows a denoiser, the path tracer jitters every sample and the primary-hit guides of a frame by one sub-pixel offset from a Halton(2, 3) sequence ([ComputeJitter](../libraries/include/renderer/denoiser/Reconstruction.h)), whose period grows with the square of the upscale factor. The accumulator averages the jitter out over frames, so it still converges to an anti-aliased image. Without a denoiser the upscaler reads the accumulator and nothing is jittered.
 * The denoiser passes the jitter through and leaves temporal stabilization to the upscaler, so NRD's output-side moving average is off. The upscaler is told the jitter scaled by one minus the [handoff](#display-handoff) weight, because its input mixes the jittered denoiser output into the unjittered accumulator by that weight.
-* The upscaler keeps running after the handoff, fed the accumulator: the converged frame is the upscaler's temporal output of the converged accumulator.
+* The upscaler keeps running after the handoff, fed the accumulator: the converged frame is FSR's temporal output of the converged accumulator.
 
 ## Settings
 
@@ -36,6 +36,7 @@ PathTracingDenoiserInputs  owns the six input textures, allocated only while a p
         |
 GPURenderer                selects and keeps the effective providers
         +-- NrdDenoiser       nrd_pack -> ReBLUR -> nrd_resolve
+        |     +-- FsrUpscaler   depth preparation -> FSR 3.1 passes
         +-- MetalFxDenoiser   input preparation -> temporal denoised scaler -> resolve
         |
 ToneMappingPass            displays the last provider's output, then screenshots, UI and present
@@ -44,7 +45,7 @@ ToneMappingPass            displays the last provider's output, then screenshots
 * Each provider owns its output, temporal history, intermediates and SDK objects, and adds its frame to the gpu renderer's [render graph](RenderGraph.md#renderers) as one External pass (`Denoiser::AddTo`, `Upscaler::AddTo`). Its internal textures stay private to the pass and keep their own transitions.
 * Provider changes are frame-coherent: a new provider's output shows only in a frame whose trace wrote every input it needs. Turning every provider off returns to the accumulator immediately. A denoiser that cannot encode a frame adds no pass and shows the accumulator; any provider that fails stops being ready, so the next frame selects the fallback.
 * A resolution change resizes each provider in place (`Denoiser::Resize`) and restarts its history. A provider that cannot serve the new size, or failed to construct, is retried at the next resize.
-* Per-stage GPU times go through `PassTimingAggregator` and appear in the log under each provider's tag, e.g. `[NrdPerf]`.
+* NRD's and MetalFX's per-stage GPU times go through `PassTimingAggregator` and appear in the log under each provider's tag, e.g. `[NrdPerf]`. FSR's passes are not timed.
 
 Key files: [Denoiser](../libraries/include/renderer/denoiser/Denoiser.h), [DenoiserFactory](../libraries/include/renderer/denoiser/DenoiserFactory.h), [Upscaler](../libraries/include/renderer/upscaler/Upscaler.h), [UpscalerFactory](../libraries/include/renderer/upscaler/UpscalerFactory.h), [ProviderCache](../libraries/include/renderer/denoiser/ProviderCache.h), [PathTracingDenoiserInputs](../libraries/include/renderer/resource/PathTracingDenoiserInputs.h).
 
@@ -91,6 +92,21 @@ MetalFX denoises and reconstructs to output resolution in one step, replacing NR
 * Scene changes reset its history; deforming-geometry motion is not supported. A render scale or resolution change recreates the scaler.
 * It is available only on the native Metal RHI, when the build SDK has the temporal denoised scaler API and the OS, device, input scale, formats and scaler creation pass the RHI's checks. It is unavailable on the iOS Simulator.
 
+## FSR
+
+FSR 3.1 upscales a split denoiser's output, or the accumulator without one, from scene to output resolution. AMD's host code ([thirdparty/FidelityFX](../thirdparty/FidelityFX/README.md)) drives it through [FfxBackend](../libraries/include/renderer/upscaler/fsr/FfxBackend.h), which executes FidelityFX effects with the engine's RHI, so one implementation serves Vulkan and Metal. Only the Vulkan path runs in CI.
+
+FSR is optional: it is built by default, and `build.py --strip_fsr` (CMake `ENABLE_FSR=OFF`) leaves out FidelityFX, the FSR sources under `renderer/upscaler/fsr/` and the passes in `shaders/fsr/`. Without it, a split upscaler (`upscaler fsr`, or `auto` where MetalFX does not serve) logs that FSR is not part of the build and the frame is not upscaled; the FSR test cases need a build that includes it.
+
+* The passes compile in the engine's shader build from AMD's HLSL ([shaders/fsr/](../shaders/fsr/)), once each, with the options in [fsr3upscaler.h.slang](../shaders/fsr/fsr3upscaler.h.slang): HDR color, render-resolution motion vectors without jitter, depth that grows away from the camera, 32-bit math, and a luma pyramid that synchronizes through groupshared memory. The context flags and the device capabilities FfxBackend reports select exactly that permutation; a pass asking for another fails context creation. Sharpening, reactive mask generation and the debug view are not compiled.
+* Each pass's resource table lists every resource its HLSL declares. For SPIR-V, `-preserve-params` with `-O0` keeps them all in the compiled shader, so the bindings stay dense (slang's SPIR-V optimizer strips unused resources despite the flag); Metal binds by name and needs no density, and slangc crashes on that flag for the metal target. FfxBackend reports the tables' names to FSR, which matches its resources to them.
+* On Metal, a kernel takes at most 8 read_write textures, and the passes' texture atomics need MSL 3.1 and an Apple6 GPU. AMD's luma pyramid pass binds all six SPD mips but touches only the last one, so [its entry](../shaders/fsr/fsr3upscaler_luma_pyramid.cs.slang) replaces AMD's pass file and declares mip 5 alone; slang would otherwise keep the five unreachable ones.
+* FfxBackend creates FSR's resources as RHI images. A format the RHI lacks (8-bit dual channel, 16-bit snorm, packed 11-11-10, two-channel 32-bit) becomes the closest wider float format. Every job transitions the images it touches to the layout of that use, and clears run as compute dispatches.
+* The inputs are the color, device depth that `fsr_prepare_depth` derives from the guides' view distance, and the guides' motion vectors, which run from the current to the previous position in uv; sky pixels carry the motion of camera rotation alone. FSR places a pixel's sample at its center minus the jitter, so it receives the jitter negated.
+* A resolution or render scale change recreates the FSR context, which restarts its history.
+
+Key files: [FsrUpscaler](../libraries/include/renderer/upscaler/fsr/FsrUpscaler.h), [FfxBackend](../libraries/include/renderer/upscaler/fsr/FfxBackend.h).
+
 ## Tests
 
 No CI runner has hardware ray tracing ([CI.md](CI.md#hosted-runner-quirks)), so these run locally before pushing a denoiser change.
@@ -99,3 +115,4 @@ No CI runner has hardware ray tracing ([CI.md](CI.md#hosted-runner-quirks)), so 
 * [tests/denoiser/denoiser_compare.py](../tests/denoiser/denoiser_compare.py) renders a side-by-side provider table (static noise, flicker and FLIP against a converged reference, motion noise, per-frame cost); `--render_scale` covers reconstruction.
 * The scripts require the `effective pipeline: Gpu` log marker, because a GPU without ray tracing falls back to forward and still exits 0. Motion gates require pairwise distinct captures, so a frozen or black sequence cannot pass.
 * `nrd_probe` checks that every ReBLUR pipeline compiles through `MetalNrdBackend`; `denoiser_handoff` checks the handoff schedule and `reconstruction_plan` the provider pairing and jitter sequence as pure logic, so they run on every triplet.
+* `gpu_nrd_fsr_sync_validation` runs NRD followed by FSR under synchronization validation on the software Vulkan runner. It proves the split path encodes cleanly, not that its image is good: judge FSR's quality locally, e.g. `--denoiser nrd --upscaler fsr --render_scale 0.5`.
