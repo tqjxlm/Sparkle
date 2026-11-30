@@ -578,6 +578,11 @@
         "description": "The convergence handoff schedule shared by every denoising provider: window bounds, the linear ramp, the final-frame pin, and the opt-out below the window."
     },
     {
+        "name": "reconstruction_plan",
+        "test_case": "reconstruction_plan",
+        "description": "How the denoiser and upscaler settings pair into the providers the gpu path tracer tries (an integrated provider such as MetalFX serves both stages), and the Halton jitter sequence a split upscaler reconstructs from."
+    },
+    {
         "name": "denoiser_runtime_toggle",
         "test_case": "denoiser_runtime_toggle",
         "description": "Runtime denoiser provider selection during and after accumulation.",
