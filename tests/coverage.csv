@@ -60,6 +60,7 @@ sync_validation_hazard,,,,,,x
 forward_sync_validation,,,,,,
 deferred_sync_validation,,,,,,
 gpu_sync_validation,,,,,,
+gpu_nrd_fsr_sync_validation,,,,,,x
 gpu_primitive_move_sync_validation,,,,,,x
 cpu_sync_validation,,,,,,x
 surface_loss_recovery,,,,,x,
