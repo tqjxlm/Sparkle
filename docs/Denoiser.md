@@ -1,12 +1,25 @@
 # Path-Tracing Denoisers
 
-The gpu path tracer can denoise its frame with NVIDIA NRD (ReBLUR) or Apple's MetalFX temporal denoised scaler, behind the provider-neutral `Denoiser` interface. `--denoiser auto` prefers MetalFX where the platform and device support it, then NRD. A provider that fails falls back to NRD, then to the plain progressive accumulator; providers are never chained.
+The gpu path tracer can denoise its frame with NVIDIA NRD (ReBLUR) or Apple's MetalFX temporal denoised scaler, behind the provider-neutral `Denoiser` interface, and upscale it to output resolution behind the `Upscaler` interface. `--denoiser auto` prefers MetalFX where the platform and device support it, then NRD. A provider that fails falls back to NRD, then to the plain progressive accumulator.
+
+## Reconstruction Providers
+
+A provider that denoises and upscales in one step (MetalFX) is integrated: it serves both stages, so naming it in either `denoiser` or `upscaler` selects it for both. Otherwise the stages are split: a denoiser at scene resolution, then an upscaler from scene to output resolution. [PlanReconstruction](../libraries/include/renderer/denoiser/Reconstruction.h) turns the two settings into the providers to try:
+
+* MetalFX is tried first when either setting names `metalfx`, or when `denoiser` is `auto` and `upscaler` is not `fsr`.
+* The split stages are NRD when `denoiser` is not `off`, and FSR when `upscaler` is not `off`. They also serve as MetalFX's fallback.
+* A split upscaler runs only when `render_scale` < 1. At native resolution there is nothing to upscale.
+* Each split stage falls back on its own: an unavailable denoiser leaves the upscaler on the accumulator, and an unavailable upscaler leaves tone mapping to upsample.
+* While a split upscaler follows a denoiser, the path tracer jitters every sample and the primary-hit guides of a frame by one sub-pixel offset from a Halton(2, 3) sequence ([ComputeJitter](../libraries/include/renderer/denoiser/Reconstruction.h)), whose period grows with the square of the upscale factor. The accumulator averages the jitter out over frames, so it still converges to an anti-aliased image. Without a denoiser the upscaler reads the accumulator and nothing is jittered.
+* The denoiser passes the jitter through and leaves temporal stabilization to the upscaler, so NRD's output-side moving average is off. The upscaler is told the jitter scaled by one minus the [handoff](#display-handoff) weight, because its input mixes the jittered denoiser output into the unjittered accumulator by that weight.
+* The upscaler keeps running after the handoff, fed the accumulator: the converged frame is the upscaler's temporal output of the converged accumulator.
 
 ## Settings
 
 | cvar                | default | effect                                                                                                                                        |
 | ------------------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
 | `denoiser`          | `off`   | `off`, `auto`, `nrd` or `metalfx`                                                                                                             |
+| `upscaler`          | `off`   | `off`, `auto`, `fsr` or `metalfx`; a split upscaler needs `render_scale` < 1                                                                  |
 | `nrd_radiance_fp16` | true    | RGBA16F noisy-radiance inputs for every provider, half the bandwidth of RGBA32F; turn off to rule out quantization. Needs renderer recreation |
 | `nrd_stabilization` | true    | ReBLUR's temporal stabilization pass; off saves one full-resolution pass at the cost of noisier motion                                        |
 | `nrd_debug`         | `None`  | NRD channel to visualize instead of the frame                                                                                                 |
@@ -21,19 +34,19 @@ ray_trace.cs.slang         noisy radiance plus noise-free primary-hit auxiliary 
         |
 PathTracingDenoiserInputs  owns the six input textures, allocated only while a provider needs them
         |
-GPURenderer                selects and keeps the effective Denoiser provider
+GPURenderer                selects and keeps the effective providers
         +-- NrdDenoiser       nrd_pack -> ReBLUR -> nrd_resolve
         +-- MetalFxDenoiser   input preparation -> temporal denoised scaler -> resolve
         |
-ToneMappingPass            displays the provider's output, then screenshots, UI and present
+ToneMappingPass            displays the last provider's output, then screenshots, UI and present
 ```
 
-* Each provider owns its output, temporal history, intermediates and SDK objects, and adds its frame to the gpu renderer's [render graph](RenderGraph.md#renderers) as one External pass (`Denoiser::AddTo`). Its internal textures stay private to the pass and keep their own transitions.
-* Provider changes are frame-coherent: a new provider's output shows only in a frame whose trace wrote every input it needs. Turning the denoiser off returns to the accumulator immediately. A provider that cannot encode a frame adds no pass, shows the accumulator and stops being ready, so the next frame selects the fallback.
+* Each provider owns its output, temporal history, intermediates and SDK objects, and adds its frame to the gpu renderer's [render graph](RenderGraph.md#renderers) as one External pass (`Denoiser::AddTo`, `Upscaler::AddTo`). Its internal textures stay private to the pass and keep their own transitions.
+* Provider changes are frame-coherent: a new provider's output shows only in a frame whose trace wrote every input it needs. Turning every provider off returns to the accumulator immediately. A denoiser that cannot encode a frame adds no pass and shows the accumulator; any provider that fails stops being ready, so the next frame selects the fallback.
 * A resolution change resizes each provider in place (`Denoiser::Resize`) and restarts its history. A provider that cannot serve the new size, or failed to construct, is retried at the next resize.
 * Per-stage GPU times go through `PassTimingAggregator` and appear in the log under each provider's tag, e.g. `[NrdPerf]`.
 
-Key files: [Denoiser](../libraries/include/renderer/denoiser/Denoiser.h), [DenoiserFactory](../libraries/include/renderer/denoiser/DenoiserFactory.h), [PathTracingDenoiserInputs](../libraries/include/renderer/resource/PathTracingDenoiserInputs.h).
+Key files: [Denoiser](../libraries/include/renderer/denoiser/Denoiser.h), [DenoiserFactory](../libraries/include/renderer/denoiser/DenoiserFactory.h), [Upscaler](../libraries/include/renderer/upscaler/Upscaler.h), [UpscalerFactory](../libraries/include/renderer/upscaler/UpscalerFactory.h), [ProviderCache](../libraries/include/renderer/denoiser/ProviderCache.h), [PathTracingDenoiserInputs](../libraries/include/renderer/resource/PathTracingDenoiserInputs.h).
 
 ## Display Handoff
 
@@ -85,4 +98,4 @@ No CI runner has hardware ray tracing ([CI.md](CI.md#hosted-runner-quirks)), so 
 * [tests/denoiser/run_denoiser_gates.py](../tests/denoiser/run_denoiser_gates.py) runs the gates in one command: converged flicker, fireflies, and motion noise on yaw and pitch. Every gate takes `--denoiser nrd|metalfx` (default `nrd`).
 * [tests/denoiser/denoiser_compare.py](../tests/denoiser/denoiser_compare.py) renders a side-by-side provider table (static noise, flicker and FLIP against a converged reference, motion noise, per-frame cost); `--render_scale` covers reconstruction.
 * The scripts require the `effective pipeline: Gpu` log marker, because a GPU without ray tracing falls back to forward and still exits 0. Motion gates require pairwise distinct captures, so a frozen or black sequence cannot pass.
-* `nrd_probe` checks that every ReBLUR pipeline compiles through `MetalNrdBackend`; `denoiser_handoff` checks the handoff schedule as pure arithmetic, so it runs on every triplet.
+* `nrd_probe` checks that every ReBLUR pipeline compiles through `MetalNrdBackend`; `denoiser_handoff` checks the handoff schedule and `reconstruction_plan` the provider pairing and jitter sequence as pure logic, so they run on every triplet.
