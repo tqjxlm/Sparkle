@@ -24,7 +24,7 @@ namespace sparkle
 {
 static constexpr const char *DefaultSkyMapFile = "skymap/studio_garden.hdr";
 // must live at the resource root: its asset references (models/..., skymap/...) are relative to
-// the file and tinyusdz rejects ".." in asset paths
+// the file, and packaged texture identities cannot start with ".."
 static constexpr const char *TestSceneFile = "TestScene.usda";
 static std::vector<SceneNode *> debug_spheres;
 

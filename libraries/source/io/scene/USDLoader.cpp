@@ -15,154 +15,149 @@
 #include "scene/material/MaterialManager.h"
 #include "scene/material/PbrMaterial.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
-#include <cstring>
 #include <filesystem>
-#include <limits>
-#include <tinyusdz.hh>
-#include <tydra/render-data.hh>
+#include <load-usd.hh>
+#include <stage/stage.hh>
+#include <tydra/render-converter.hh>
+#include <unordered_map>
 
 namespace sparkle
 {
-static Mat4x4 MatrixCast(const tinyusdz::value::matrix4d &v)
+namespace tydra = lightusd::tydra;
+
+static Mat4x4 MatrixCast(const tydra::Matrix4 &v)
 {
     Mat4x4 eigen_matrix;
     for (auto i = 0; i < 4; i++)
     {
         for (auto j = 0; j < 4; j++)
         {
-            eigen_matrix(j, i) = static_cast<Scalar>(v.m[i][j]);
+            eigen_matrix(j, i) = static_cast<Scalar>(v(i, j));
         }
     }
 
     return eigen_matrix;
 }
 
-static Vector3 MatrixCast(const std::array<Scalar, 3> &v)
+static Vector3 MatrixCast(const tydra::Float3 &v)
 {
-    return {v[0], v[1], v[2]};
+    return {v.x, v.y, v.z};
 }
 
-template <typename T>
-static void CopyAttributeBuffer(const tinyusdz::tydra::VertexAttribute &attribute, std::vector<T> &dst)
+static Vector3 MatrixCast(const tydra::Float4 &v)
 {
-    ASSERT_EQUAL(attribute.format_size(), sizeof(T));
-
-    // assume tightly packed and no multi-sample. tydra expresses tightly packed
-    // either as stride 0 or as an explicit format_size stride, depending on the code path.
-    ASSERT_EQUAL(attribute.elementSize, 1);
-    ASSERT(attribute.stride == 0 || attribute.stride == attribute.format_size());
-
-    dst.resize(attribute.data.size() / attribute.format_size());
-    ASSERT_EQUAL(dst.size() * sizeof(T), attribute.data.size());
-
-    memcpy(reinterpret_cast<uint8_t *>(dst.data()), attribute.get_data().data(), attribute.get_data().size());
-}
-
-template <typename T, typename U> static void CopyVectorBuffer(const std::vector<T> &src, std::vector<U> &dst)
-{
-    ASSERT_EQUAL(sizeof(T), sizeof(U));
-
-    dst.resize(src.size());
-    memcpy(reinterpret_cast<uint8_t *>(dst.data()), src.data(), src.size() * sizeof(src[0]));
+    return {v.x, v.y, v.z};
 }
 
 struct USDLoaderContext
 {
     Scene *scene;
     const Path &asset_root;
-    const tinyusdz::Stage &stage;
-    const tinyusdz::tydra::RenderScene &render_scene;
+    const lightusd::Stage &stage;
+    const tydra::RenderScene &render_scene;
+    // decoded once per tydra image, keyed by image id
+    std::unordered_map<int32_t, std::shared_ptr<const Image2D>> &decoded_images;
 };
 
-static std::shared_ptr<CameraComponent> LoadCamera(const tinyusdz::tydra::Node &node, const USDLoaderContext &ctx)
+// the original scene object name, kept by USDExporter as displayName metadata
+static std::string GetDisplayName(const USDLoaderContext &ctx, const std::string &prim_path,
+                                  const std::string &prim_name)
 {
-    const auto &prim = ctx.stage.GetPrimAtPath(tinyusdz::Path(node.abs_path, ""));
-    const auto *render_camera = prim.value()->as<tinyusdz::GeomCamera>();
-
-    auto projection = tinyusdz::GeomCamera::Projection::Perspective;
-    render_camera->projection.get_value().get_scalar(&projection);
-    if (projection != tinyusdz::GeomCamera::Projection::Perspective)
+    const auto prim = ctx.stage.GetPrimAtPath(prim_path);
+    if (prim.IsValid() && !prim.GetMeta().displayName().empty())
     {
-        ASSERT_F(false, "USDLoader: only perspective camera is supported for now. node: {}.", node.display_name);
+        return prim.GetMeta().displayName();
+    }
+
+    return prim_name;
+}
+
+// returns the element of a tydra array indexed by node.data_id, or nullptr when the node has none
+template <typename T> static const T *GetNodeData(const tydra::SceneNode &node, const std::vector<T> &data)
+{
+    if (node.data_id < 0 || static_cast<size_t>(node.data_id) >= data.size())
+    {
+        Log(Warn, "USDLoader: {} has no converted data. node: {}", Enum2Str(node.type), node.prim_path);
+        return nullptr;
+    }
+
+    return &data[static_cast<size_t>(node.data_id)];
+}
+
+static std::shared_ptr<CameraComponent> LoadCamera(const tydra::SceneNode &node, const USDLoaderContext &ctx)
+{
+    const auto *render_camera = GetNodeData(node, ctx.render_scene.cameras);
+    if (!render_camera)
+    {
+        return nullptr;
+    }
+
+    if (render_camera->type != tydra::CameraType::Perspective)
+    {
+        ASSERT_F(false, "USDLoader: only perspective camera is supported for now. node: {}.", node.prim_path);
         return nullptr;
     }
 
     CameraComponent::Attribute attribute;
 
     // USD lens attributes are in millimeters, ours are in meters
-    float focal_length = 35.f;
-    render_camera->focalLength.get_value().get(0, &focal_length);
-    attribute.focal_length = focal_length * 0.001f;
+    attribute.focal_length = render_camera->focal_length * 0.001f;
+    attribute.sensor_height = render_camera->vertical_aperture * 0.001f;
 
-    float vertical_aperture = attribute.sensor_height * 1000.f;
-    render_camera->verticalAperture.get_value().get(0, &vertical_aperture);
-    attribute.sensor_height = vertical_aperture * 0.001f;
-
-    // 0 means not authored for both attributes. fall back to our defaults.
-    float f_stop = 0.f;
-    render_camera->fStop.get_value().get(0, &f_stop);
-    if (f_stop > 0.f)
+    // 0 means no depth of field. fall back to our default.
+    if (render_camera->fstop > 0.f)
     {
-        attribute.aperture = f_stop;
+        attribute.aperture = render_camera->fstop;
     }
 
-    float focus_distance = 0.f;
-    render_camera->focusDistance.get_value().get(0, &focus_distance);
-    if (focus_distance > 0.f)
+    // the schema fallback is 0, which means no focus distance. fall back to our default.
+    if (render_camera->focus_distance > 0.f)
     {
-        attribute.focus_distance = focus_distance;
+        attribute.focus_distance = render_camera->focus_distance;
     }
 
     return std::make_shared<OrbitCameraComponent>(attribute);
 }
 
-// missing channels: grey replicates into rgb, alpha becomes 1 in the source texel encoding
-static std::vector<uint8_t> ExpandToRgba(const std::vector<uint8_t> &src, int channels, size_t component_size)
+static std::shared_ptr<Image2D> CopyImage(const Image2D &source, PixelFormat format)
 {
-    static constexpr std::array<uint8_t, 4> OneU8{0xFF};
-    static constexpr std::array<uint8_t, 4> OneF16{0x00, 0x3C};
-    static constexpr std::array<uint8_t, 4> OneF32{0x00, 0x00, 0x80, 0x3F};
+    const auto *pixels = source.GetRawData();
+    auto copy = std::make_shared<Image2D>(source.GetWidth(), source.GetHeight(), format,
+                                          std::vector<uint8_t>(pixels, pixels + source.GetStorageSize()));
+    copy->SetName(source.GetName());
+    return copy;
+}
 
-    const std::array<uint8_t, 4> *one = &OneF32;
-    if (component_size == 1)
+static std::shared_ptr<const Image2D> DecodeImage(const USDLoaderContext &ctx, int32_t image_id, const Path &file_path)
+{
+    if (auto it = ctx.decoded_images.find(image_id); it != ctx.decoded_images.end())
     {
-        one = &OneU8;
-    }
-    else if (component_size == 2)
-    {
-        one = &OneF16;
-    }
-
-    const auto channel_count = static_cast<size_t>(channels);
-    const size_t src_pixel_size = channel_count * component_size;
-    const size_t pixel_count = src.size() / src_pixel_size;
-
-    std::vector<uint8_t> dst(pixel_count * 4 * component_size);
-    for (size_t p = 0; p < pixel_count; p++)
-    {
-        const auto *in = src.data() + p * src_pixel_size;
-        auto *out = dst.data() + p * 4 * component_size;
-        for (size_t c = 0; c < 4; c++)
-        {
-            const bool is_alpha = c == 3 && channel_count < 4;
-            const size_t src_channel = c < channel_count ? c : 0;
-            for (size_t b = 0; b < component_size; b++)
-            {
-                out[c * component_size + b] = is_alpha ? (*one)[b] : in[src_channel * component_size + b];
-            }
-        }
+        return it->second;
     }
 
-    return dst;
+    std::shared_ptr<Image2D> decoded = std::make_shared<Image2D>();
+    if (!decoded->LoadFromFile(file_path))
+    {
+        decoded = nullptr;
+    }
+    // tydra resolves the authored sourceColorSpace, "auto" included. only sRGB gamma-decodes.
+    else if (ctx.render_scene.images[static_cast<size_t>(image_id)].color_space == tydra::ColorSpace::sRGB &&
+             decoded->GetFormat() == PixelFormat::R8G8B8A8Unorm)
+    {
+        decoded = CopyImage(*decoded, PixelFormat::R8G8B8A8Srgb);
+    }
+
+    ctx.decoded_images.emplace(image_id, decoded);
+    return decoded;
 }
 
 static std::shared_ptr<Image2D> CreateTexture(const USDLoaderContext &ctx, size_t texture_id,
                                               TextureCompression::Profile profile)
 {
-    // tydra keeps the texture entry but leaves these ids at -1 when it fails to load the image
-    auto image_id = ctx.render_scene.textures[texture_id].texture_image_id;
+    const auto image_id = ctx.render_scene.textures[texture_id].image_id;
     if (image_id < 0)
     {
         Log(Error, "USDLoader: texture has no image. texture id: {}", texture_id);
@@ -170,86 +165,36 @@ static std::shared_ptr<Image2D> CreateTexture(const USDLoaderContext &ctx, size_
     }
 
     const auto &image = ctx.render_scene.images[static_cast<size_t>(image_id)];
-    if (image.buffer_id < 0)
+
+    // asset paths are relative to the USD file, in the same storage domain as the file itself.
+    // path-join and normalize: archive-backed storage (e.g. Android assets) needs ".." resolved for literal lookups.
+    const auto scene_parent = ctx.asset_root.path.parent_path();
+    const Path file_path((scene_parent / image.asset_identifier).lexically_normal(), ctx.asset_root.type);
+
+    // artifact identities exist only for packaged content: exported or external scenes load their textures raw
+    const std::string identity =
+        ctx.asset_root.type == PathType::Resource ? MakeTextureIdentity(scene_parent, image.asset_identifier) : "";
+
+    if (!FileManager::GetNativeFileManager()->Exists(file_path))
     {
-        // an unloadable image keeps its authored path in asset_identifier. inside a
-        // stripped package the cooked artifact fully replaces the source, so resolve by
-        // identity alone
-        if (ctx.asset_root.type == PathType::Resource)
+        // inside a stripped package the cooked artifact fully replaces the source, so resolve by identity alone
+        if (!identity.empty())
         {
-            const std::string identity = MakeTextureIdentity(ctx.asset_root.path.parent_path(), image.asset_identifier);
-            if (!identity.empty())
-            {
-                return ResolveMaterialTexture(nullptr, identity, profile);
-            }
+            return ResolveMaterialTexture(nullptr, identity, profile);
         }
 
-        Log(Error, "USDLoader: texture image has no data: {}", image.asset_identifier);
+        Log(Error, "USDLoader: texture file not found: {}", image.asset_identifier);
         return nullptr;
     }
 
-    const auto &image_data = ctx.render_scene.buffers[static_cast<size_t>(image.buffer_id)];
-
-    PixelFormat format = PixelFormat::Count;
-    size_t component_size = 0;
-    switch (image.assetTexelComponentType)
+    const auto decoded = DecodeImage(ctx, image_id, file_path);
+    if (!decoded)
     {
-    case tinyusdz::tydra::ComponentType::UInt8:
-    case tinyusdz::tydra::ComponentType::Int8: {
-        // Lin_sRGB carries linear data and must not gamma-decode. only the gamma variants map to Srgb formats.
-        bool is_srgb = image.colorSpace == tinyusdz::tydra::ColorSpace::sRGB ||
-                       image.colorSpace == tinyusdz::tydra::ColorSpace::sRGB_Texture ||
-                       image.usdColorSpace == tinyusdz::tydra::ColorSpace::sRGB ||
-                       image.usdColorSpace == tinyusdz::tydra::ColorSpace::sRGB_Texture;
-
-        format = is_srgb ? PixelFormat::R8G8B8A8Srgb : PixelFormat::R8G8B8A8Unorm;
-        component_size = 1;
-        break;
-    }
-    case tinyusdz::tydra::ComponentType::Half:
-        format = PixelFormat::RGBAFloat16;
-        component_size = 2;
-        break;
-    case tinyusdz::tydra::ComponentType::Float:
-        format = PixelFormat::RGBAFloat;
-        component_size = 4;
-        break;
-    default:
-        UnImplemented(format);
         return nullptr;
     }
 
-    std::shared_ptr<Image2D> texture;
-    if (image.channels != 4)
-    {
-        if (image.channels != 3 && image.channels != 1)
-        {
-            Log(Error, "USDLoader: unsupported texture channel count {}: {}", image.channels, image.asset_identifier);
-            return nullptr;
-        }
+    auto texture = CopyImage(*decoded, decoded->GetFormat());
 
-        texture = std::make_shared<Image2D>(image.width, image.height, format,
-                                            ExpandToRgba(image_data.data, image.channels, component_size));
-    }
-    else
-    {
-        texture = std::make_shared<Image2D>(image.width, image.height, format, image_data.data);
-    }
-
-    // artifact identities exist only for packaged content: exported or external scenes
-    // load their textures raw. tydra keeps the authored asset path in asset_identifier
-    // whether or not the image loaded, so the identity joins it to the scene parent —
-    // the same construction as the unloadable-image path above
-    if (ctx.asset_root.type != PathType::Resource)
-    {
-        return texture;
-    }
-
-    std::string identity = MakeTextureIdentity(ctx.asset_root.path.parent_path(), image.asset_identifier);
-    if (image.asset_identifier.empty() && texture && texture->IsValid())
-    {
-        identity = MakeEmbeddedTextureIdentity(ctx.asset_root.path.parent_path(), texture->GetContentHash());
-    }
     if (identity.empty())
     {
         return texture;
@@ -259,33 +204,107 @@ static std::shared_ptr<Image2D> CreateTexture(const USDLoaderContext &ctx, size_
     return ResolveMaterialTexture(texture, identity, profile);
 }
 
-static std::shared_ptr<MeshPrimitive> LoadMesh(const tinyusdz::tydra::Node &node, const USDLoaderContext &ctx)
+static bool IsPerPoint(tydra::Interpolation interpolation)
 {
-    ASSERT(node.id >= 0);
+    return interpolation == tydra::Interpolation::Vertex || interpolation == tydra::Interpolation::Varying;
+}
 
-    auto id = static_cast<size_t>(node.id);
-    const auto &render_mesh = ctx.render_scene.meshes[id];
+static bool CanShareVertices(tydra::Interpolation interpolation)
+{
+    return IsPerPoint(interpolation) || interpolation == tydra::Interpolation::Constant;
+}
 
-    if (!render_mesh.is_single_indexable)
+// tydra keeps every attribute in its authored interpolation and triangulates the topology. per-point and
+// constant attributes share the points' vertices; any uniform or face-varying attribute expands the mesh to
+// one vertex per triangle corner.
+static std::shared_ptr<Mesh> LoadMeshData(const tydra::SceneNode &node, const tydra::RenderMesh &render_mesh)
+{
+    if (!render_mesh.is_triangulated || render_mesh.triangulated_indices.empty() ||
+        render_mesh.triangulated_face_vertex_indices.size() != render_mesh.triangulated_indices.size())
     {
-        Log(Warn, "USDLoader: Mesh {} is not single indexable. Skipped.", node.display_name);
+        Log(Warn, "USDLoader: Mesh {} is not triangulated. Skipped.", node.prim_path);
         return nullptr;
     }
 
-    if (render_mesh.material_id < 0)
-    {
-        Log(Warn, "USDLoader: Mesh {} does not have material. Skipped.", node.display_name);
-        return nullptr;
-    }
+    ASSERT(render_mesh.has_normals());
 
-    const auto &render_material = ctx.render_scene.materials[static_cast<size_t>(render_mesh.material_id)];
+    const bool has_uvs = render_mesh.has_texcoords();
+    const bool has_tangents = render_mesh.has_tangents();
+    const bool shared_vertices = CanShareVertices(render_mesh.normals_interp) &&
+                                 (!has_uvs || CanShareVertices(render_mesh.texcoords_0_interp)) &&
+                                 (!has_tangents || CanShareVertices(render_mesh.tangents_interp));
+
+    const size_t corner_count = render_mesh.triangulated_indices.size();
+    const size_t vertex_count = shared_vertices ? render_mesh.point_count() : corner_count;
+
+    // uniform attributes are indexed by authored face; triangulation records each face's triangle range
+    std::vector<uint32_t> triangle_faces;
+    if (!shared_vertices)
+    {
+        const auto &offsets = render_mesh.face_triangle_offsets;
+        if (offsets.empty() || static_cast<size_t>(offsets.back()) * 3 != corner_count)
+        {
+            Log(Warn, "USDLoader: Mesh {} has no triangle-to-face mapping. Skipped.", node.prim_path);
+            return nullptr;
+        }
+
+        triangle_faces.resize(corner_count / 3);
+        for (uint32_t face = 0; face + 1 < offsets.size(); face++)
+        {
+            std::fill(triangle_faces.begin() + offsets[face], triangle_faces.begin() + offsets[face + 1], face);
+        }
+    }
 
     auto mesh = std::make_shared<Mesh>();
-    mesh->name = node.prim_name;
+    mesh->name = node.name;
+    mesh->vertices.resize(vertex_count);
+    mesh->normals.resize(vertex_count);
+    mesh->uvs.resize(has_uvs ? vertex_count : 0);
+    mesh->tangents.resize(has_tangents ? vertex_count : 0);
+    mesh->indices.resize(corner_count);
 
-    mesh->indices = render_mesh.faceVertexIndices();
+    for (size_t c = 0; c < corner_count; c++)
+    {
+        mesh->indices[c] = shared_vertices ? render_mesh.triangulated_indices[c] : static_cast<unsigned>(c);
+    }
 
-    CopyVectorBuffer(render_mesh.points, mesh->vertices);
+    for (size_t v = 0; v < vertex_count; v++)
+    {
+        const size_t point = shared_vertices ? v : render_mesh.triangulated_indices[v];
+        const auto element = [&](tydra::Interpolation interpolation) -> size_t {
+            switch (interpolation)
+            {
+            case tydra::Interpolation::Constant:
+                return 0;
+            case tydra::Interpolation::Uniform:
+                return triangle_faces[v / 3];
+            case tydra::Interpolation::FaceVarying:
+                return render_mesh.triangulated_face_vertex_indices[v];
+            default:
+                return point;
+            }
+        };
+
+        std::array<float, 4> value{};
+
+        render_mesh.points.read3(point * 3, value.data());
+        mesh->vertices[v] = {value[0], value[1], value[2]};
+
+        render_mesh.normals.read3(element(render_mesh.normals_interp) * 3, value.data());
+        mesh->normals[v] = {value[0], value[1], value[2]};
+
+        if (has_uvs)
+        {
+            render_mesh.texcoords_0.read2(element(render_mesh.texcoords_0_interp) * 2, value.data());
+            mesh->uvs[v] = {value[0], value[1]};
+        }
+
+        if (has_tangents)
+        {
+            render_mesh.tangents.read_n<4>(element(render_mesh.tangents_interp) * 4, value.data());
+            mesh->tangents[v] = {value[0], value[1], value[2], value[3]};
+        }
+    }
 
     Vector3 p_min = mesh->vertices[0];
     Vector3 p_max = mesh->vertices[0];
@@ -297,37 +316,6 @@ static std::shared_ptr<MeshPrimitive> LoadMesh(const tinyusdz::tydra::Node &node
 
     mesh->center = (p_max + p_min) * 0.5f;
     mesh->extent = (p_max - p_min) * 0.5f;
-
-    ASSERT(!render_mesh.normals.empty());
-    CopyAttributeBuffer(render_mesh.normals, mesh->normals);
-
-    const auto primary_texcoords = render_mesh.texcoords.find(0);
-    if (primary_texcoords != render_mesh.texcoords.end())
-    {
-        CopyAttributeBuffer(primary_texcoords->second, mesh->uvs);
-    }
-
-    if (!render_mesh.tangents.empty())
-    {
-        if (render_mesh.tangents.format == tinyusdz::tydra::VertexAttributeFormat::Vec3)
-        {
-            auto vector_size = render_mesh.tangents.format_size();
-            ASSERT(vector_size == sizeof(tinyusdz::tydra::vec3));
-            ASSERT(render_mesh.tangents.get_data().size() == render_mesh.tangents.vertex_count() * vector_size);
-
-            for (size_t i = 0; i < render_mesh.tangents.vertex_count(); i++)
-            {
-                auto element =
-                    *reinterpret_cast<const tinyusdz::tydra::vec3 *>(&render_mesh.tangents.get_data()[i * vector_size]);
-                mesh->tangents.emplace_back(element[0], element[1], element[2], 1.0f);
-            }
-        }
-        else
-        {
-            ASSERT_EQUAL(render_mesh.tangents.format, tinyusdz::tydra::VertexAttributeFormat::Vec4);
-            CopyAttributeBuffer(render_mesh.tangents, mesh->tangents);
-        }
-    }
 
     if (mesh->tangents.empty())
     {
@@ -342,6 +330,31 @@ static std::shared_ptr<MeshPrimitive> LoadMesh(const tinyusdz::tydra::Node &node
 
     ASSERT(mesh->Validate());
 
+    return mesh;
+}
+
+static std::shared_ptr<MeshPrimitive> LoadMesh(const tydra::SceneNode &node, const USDLoaderContext &ctx)
+{
+    const auto *render_mesh = GetNodeData(node, ctx.render_scene.meshes);
+    if (!render_mesh)
+    {
+        return nullptr;
+    }
+
+    if (render_mesh->material_id < 0)
+    {
+        Log(Warn, "USDLoader: Mesh {} does not have material. Skipped.", node.prim_path);
+        return nullptr;
+    }
+
+    auto mesh = LoadMeshData(node, *render_mesh);
+    if (!mesh)
+    {
+        return nullptr;
+    }
+
+    const auto &render_material = ctx.render_scene.materials[static_cast<size_t>(render_mesh->material_id)];
+
     auto mesh_primitive = std::make_shared<MeshPrimitive>(mesh);
 
     auto &material_manager = MaterialManager::Instance();
@@ -350,34 +363,34 @@ static std::shared_ptr<MeshPrimitive> LoadMesh(const tinyusdz::tydra::Node &node
 
     bool is_dieletric = false;
 
-    if (render_material.hasUsdPreviewSurface())
+    if (render_material.preview_surface)
     {
-        const auto &surface_shader = *render_material.surfaceShader;
+        const auto &surface_shader = *render_material.preview_surface;
 
         // a transmissive UsdPreviewSurface maps to our dieletric material (see USDExporter)
-        is_dieletric = !surface_shader.opacity.is_texture() && surface_shader.opacity.value < 1.f;
+        is_dieletric = !surface_shader.opacity.is_texture() && surface_shader.opacity.as_float() < 1.f;
 
-        if (surface_shader.diffuseColor.is_texture())
+        if (surface_shader.diffuse_color.is_texture())
         {
             material_resource.base_color_texture = CreateTexture(
-                ctx, static_cast<size_t>(surface_shader.diffuseColor.texture_id), TextureCompression::Profile::Color);
+                ctx, static_cast<size_t>(surface_shader.diffuse_color.texture_id), TextureCompression::Profile::Color);
         }
         else
         {
-            material_resource.base_color = MatrixCast(surface_shader.diffuseColor.value);
+            material_resource.base_color = MatrixCast(surface_shader.diffuse_color.value);
         }
 
-        if (surface_shader.emissiveColor.is_texture())
+        if (surface_shader.emissive_color.is_texture())
         {
             material_resource.emissive_texture = CreateTexture(
-                ctx, static_cast<size_t>(surface_shader.emissiveColor.texture_id), TextureCompression::Profile::Color);
+                ctx, static_cast<size_t>(surface_shader.emissive_color.texture_id), TextureCompression::Profile::Color);
 
             // the texture is multiplied by emissive_color, whose default of Zeros would erase it
             material_resource.emissive_color = Ones;
         }
         else
         {
-            material_resource.emissive_color = MatrixCast(surface_shader.emissiveColor.value);
+            material_resource.emissive_color = MatrixCast(surface_shader.emissive_color.value);
         }
 
         if (surface_shader.normal.is_texture())
@@ -393,25 +406,25 @@ static std::shared_ptr<MeshPrimitive> LoadMesh(const tinyusdz::tydra::Node &node
             ASSERT(surface_shader.roughness.is_texture());
 
             const auto &textures = ctx.render_scene.textures;
-            ASSERT_EQUAL(textures[static_cast<size_t>(surface_shader.metallic.texture_id)].texture_image_id,
-                         textures[static_cast<size_t>(surface_shader.roughness.texture_id)].texture_image_id);
+            ASSERT_EQUAL(textures[static_cast<size_t>(surface_shader.metallic.texture_id)].image_id,
+                         textures[static_cast<size_t>(surface_shader.roughness.texture_id)].image_id);
 
             material_resource.metallic_roughness_texture = CreateTexture(
                 ctx, static_cast<size_t>(surface_shader.metallic.texture_id), TextureCompression::Profile::Data);
         }
         else
         {
-            material_resource.metallic = surface_shader.metallic.value;
-            material_resource.roughness = surface_shader.roughness.value;
+            material_resource.metallic = surface_shader.metallic.as_float();
+            material_resource.roughness = surface_shader.roughness.as_float();
         }
     }
 
-    material_resource.name = render_material.name;
+    material_resource.name = GetDisplayName(ctx, render_material.prim_path, render_material.name);
 
     std::shared_ptr<Material> material;
     if (is_dieletric)
     {
-        material_resource.eta = render_material.surfaceShader->ior.value;
+        material_resource.eta = render_material.preview_surface->ior.as_float();
         material = material_manager.CreateMaterial<DieletricMaterial>(material_resource);
     }
     else
@@ -425,36 +438,27 @@ static std::shared_ptr<MeshPrimitive> LoadMesh(const tinyusdz::tydra::Node &node
     return mesh_primitive;
 }
 
-static const tinyusdz::tydra::RenderLight *GetRenderLight(const tinyusdz::tydra::Node &node,
-                                                          const USDLoaderContext &ctx,
-                                                          tinyusdz::tydra::RenderLight::Type expected_type)
+static const tydra::RenderLight *GetRenderLight(const tydra::SceneNode &node, const USDLoaderContext &ctx,
+                                                tydra::LightType expected_type)
 {
-    if (node.id < 0 || static_cast<size_t>(node.id) >= ctx.render_scene.lights.size())
+    const auto *render_light = GetNodeData(node, ctx.render_scene.lights);
+    if (render_light && render_light->type != expected_type)
     {
-        Log(Warn, "USDLoader: {} has no converted light data. node: {}", Enum2Str(node.nodeType), node.abs_path);
+        Log(Warn, "USDLoader: {} has incompatible converted light data. node: {}", Enum2Str(node.type), node.prim_path);
         return nullptr;
     }
 
-    const auto &render_light = ctx.render_scene.lights[static_cast<size_t>(node.id)];
-    if (render_light.type != expected_type)
-    {
-        Log(Warn, "USDLoader: {} has incompatible converted light data. node: {}", Enum2Str(node.nodeType),
-            node.abs_path);
-        return nullptr;
-    }
-
-    return &render_light;
+    return render_light;
 }
 
-static Vector3 GetLightColor(const tinyusdz::tydra::RenderLight &light)
+static Vector3 GetLightColor(const tydra::RenderLight &light)
 {
     return MatrixCast(light.color) * (light.intensity * std::exp2(light.exposure));
 }
 
-static std::shared_ptr<DirectionalLight> LoadDirectionalLight(const tinyusdz::tydra::Node &node,
-                                                              const USDLoaderContext &ctx)
+static std::shared_ptr<DirectionalLight> LoadDirectionalLight(const tydra::SceneNode &node, const USDLoaderContext &ctx)
 {
-    const auto *render_light = GetRenderLight(node, ctx, tinyusdz::tydra::RenderLight::Type::Distant);
+    const auto *render_light = GetRenderLight(node, ctx, tydra::LightType::Directional);
     if (!render_light)
     {
         return nullptr;
@@ -465,9 +469,9 @@ static std::shared_ptr<DirectionalLight> LoadDirectionalLight(const tinyusdz::ty
     return light;
 }
 
-static std::shared_ptr<SkyLight> LoadSkyLight(const tinyusdz::tydra::Node &node, const USDLoaderContext &ctx)
+static std::shared_ptr<SkyLight> LoadSkyLight(const tydra::SceneNode &node, const USDLoaderContext &ctx)
 {
-    const auto *render_light = GetRenderLight(node, ctx, tinyusdz::tydra::RenderLight::Type::Dome);
+    const auto *render_light = GetRenderLight(node, ctx, tydra::LightType::Dome);
     if (!render_light)
     {
         return nullptr;
@@ -476,53 +480,72 @@ static std::shared_ptr<SkyLight> LoadSkyLight(const tinyusdz::tydra::Node &node,
     auto light = std::make_shared<SkyLight>();
     light->SetColor(GetLightColor(*render_light));
 
-    if (render_light->textureFile.empty())
+    const auto texture_id = render_light->params.dome.texture_id;
+    if (texture_id < 0 || static_cast<size_t>(texture_id) >= ctx.render_scene.images.size())
     {
         return light;
     }
 
     // the texture path is relative to the USD file
-    auto sky_map_path = (ctx.asset_root.path.parent_path() / render_light->textureFile).lexically_normal().string();
+    const auto &sky_map = ctx.render_scene.images[static_cast<size_t>(texture_id)];
+    auto sky_map_path = (ctx.asset_root.path.parent_path() / sky_map.asset_identifier).lexically_normal().string();
 
     light->SetSkyMap(sky_map_path);
 
     return light;
 }
 
-static std::shared_ptr<SceneNode> LoadNode(const tinyusdz::tydra::Node &node, const USDLoaderContext &ctx)
+static bool IsGroupPrim(const USDLoaderContext &ctx, const tydra::SceneNode &node)
 {
-    auto scene_node =
-        std::make_shared<SceneNode>(ctx.scene, node.display_name.empty() ? node.prim_name : node.display_name);
-
-    scene_node->SetTransform(MatrixCast(node.local_matrix));
-
-    for (const auto &child : node.children)
+    const auto prim = ctx.stage.GetPrimAtPath(node.prim_path);
+    if (!prim.IsValid())
     {
+        return false;
+    }
+
+    const auto &type_name = prim.GetTypeName();
+    return type_name.empty() || type_name == "Xform" || type_name == "Scope";
+}
+
+static std::shared_ptr<SceneNode> LoadNode(const tydra::SceneNode &node, const USDLoaderContext &ctx)
+{
+    auto scene_node = std::make_shared<SceneNode>(ctx.scene, GetDisplayName(ctx, node.prim_path, node.name));
+
+    scene_node->SetTransform(MatrixCast(node.local_transform));
+
+    for (const auto child_id : node.children)
+    {
+        const auto &child = ctx.render_scene.nodes[static_cast<size_t>(child_id)];
+
         std::shared_ptr<Component> component;
 
-        switch (child.nodeType)
+        switch (child.type)
         {
-        case tinyusdz::tydra::NodeType::Xform:
+        case tydra::NodeType::Xform:
+            // tydra also reports prims of unknown types (materials, shaders) as Xform nodes
+            if (!IsGroupPrim(ctx, child))
+            {
+                continue;
+            }
             if (auto child_node = LoadNode(child, ctx))
             {
                 scene_node->AddChild(child_node);
             }
             continue;
-        case tinyusdz::tydra::NodeType::Mesh:
+        case tydra::NodeType::Mesh:
             component = LoadMesh(child, ctx);
             break;
-        case tinyusdz::tydra::NodeType::Camera:
+        case tydra::NodeType::Camera:
             component = LoadCamera(child, ctx);
             break;
-        case tinyusdz::tydra::NodeType::DirectionalLight:
+        case tydra::NodeType::DirectionalLight:
             component = LoadDirectionalLight(child, ctx);
             break;
-        case tinyusdz::tydra::NodeType::EnvmapLight:
+        case tydra::NodeType::DomeLight:
             component = LoadSkyLight(child, ctx);
             break;
         default:
-            Log(Warn, "USDLoader: Skipped unsupported node type {}. node: {}", Enum2Str(child.nodeType),
-                child.display_name);
+            Log(Warn, "USDLoader: Skipped unsupported node type {}. node: {}", Enum2Str(child.type), child.prim_path);
             continue;
         }
 
@@ -535,145 +558,75 @@ static std::shared_ptr<SceneNode> LoadNode(const tinyusdz::tydra::Node &node, co
     return scene_node;
 }
 
-// asset paths inside a USD file live in the same storage domain (resource / internal / ...) as the file itself
-struct TinyusdzAssetUserData
+static std::shared_ptr<SceneNode> LoadScene(const Path &asset_root, const lightusd::Stage &stage, Scene *scene)
 {
-    FileManager *file_manager;
-    PathType path_type;
-};
+    // texture pixels are decoded by CreateTexture through the file manager, so tydra only records the asset paths
+    tydra::ConverterConfig config;
+    config.material.load_textures = false;
 
-static int TinyusdzAssetSizeFun(const char *resolved_asset_name, uint64_t *nbytes, std::string *err, void *userdata)
-{
-    const auto *user_data = reinterpret_cast<TinyusdzAssetUserData *>(userdata);
-
-    auto size = user_data->file_manager->GetSize(Path(resolved_asset_name, user_data->path_type));
-    // missing files report SIZE_MAX (see StdFileManager::GetSize)
-    if (size == 0 || size == std::numeric_limits<size_t>::max())
+    tydra::RenderSceneConverter converter(config);
+    const auto result = converter.Convert(stage);
+    for (const auto &warning : result.warnings)
     {
-        *err = std::format("TinyUSDZ: failed to get asset size. asset {}", resolved_asset_name);
-        return -1;
+        Log(Warn, "USDLoader: ConvertToRenderScene WARN: {}", warning);
     }
 
-    *nbytes = size;
-
-    return 0;
-}
-
-static int TinyusdzAssetReadFun(const char *resolved_asset_name, uint64_t req_nbytes, uint8_t *out_buf,
-                                uint64_t *nbytes, std::string *err, void *userdata)
-{
-    const auto *user_data = reinterpret_cast<TinyusdzAssetUserData *>(userdata);
-
-    auto data = user_data->file_manager->Read(Path(resolved_asset_name, user_data->path_type));
-    if (data.size() < req_nbytes)
+    if (!result.success)
     {
-        *err = std::format("TinyUSDZ: asset size smaller than requested. loaded {}. requested {}. asset {}",
-                           data.size(), req_nbytes, resolved_asset_name);
-        return -1;
-    }
-
-    memcpy(out_buf, data.data(), req_nbytes);
-
-    *nbytes = data.size();
-    *err = "";
-
-    return 0;
-}
-
-static int TinyusdzAssetResolveFun(const char *asset_name, const std::vector<std::string> &search_paths,
-                                   std::string *resolved_asset_name, std::string *err, void *userdata)
-{
-    const auto *user_data = reinterpret_cast<TinyusdzAssetUserData *>(userdata);
-
-    // assume single search path for now. path-join instead of string concat: the search path is
-    // empty for a USD file at a storage root, and archive-backed storage (e.g. Android assets)
-    // needs ".." normalized out for literal lookups.
-    *resolved_asset_name = (std::filesystem::path(search_paths[0]) / asset_name).lexically_normal().string();
-
-    if (user_data->file_manager->Exists(Path(*resolved_asset_name, user_data->path_type)))
-    {
-        return 0;
-    }
-
-    *err = std::format("TinyUSDZ: failed to find asset {} under {}", asset_name, search_paths[0]);
-
-    return 1;
-}
-
-static std::shared_ptr<SceneNode> LoadScene(const Path &asset_root, const tinyusdz::Stage &stage, Scene *scene)
-{
-    const std::filesystem::path &file_path = asset_root.path;
-
-    tinyusdz::tydra::RenderSceneConverter converter;
-
-    tinyusdz::tydra::RenderSceneConverterEnv env(stage);
-
-    // for consistency
-    env.mesh_config.build_vertex_indices = true;
-
-    // for performance, we respect the original texel bitdepth.
-    env.material_config.preserve_texel_bitdepth = true;
-
-    // redirect all asset handling to our file manager.
-    TinyusdzAssetUserData asset_user_data{FileManager::GetNativeFileManager(), asset_root.type};
-
-    tinyusdz::AssetResolutionHandler asset_handler;
-    asset_handler.userdata = &asset_user_data;
-    asset_handler.size_fun = &TinyusdzAssetSizeFun;
-    asset_handler.read_fun = &TinyusdzAssetReadFun;
-    asset_handler.resolve_fun = &TinyusdzAssetResolveFun;
-
-    // tinyusdz dispatches handlers by file extension, so one registration does not cover all assets
-    for (const auto *extension : {"", "png", "jpg", "jpeg", "hdr", "exr"})
-    {
-        env.asset_resolver.register_asset_resolution_handler(extension, asset_handler);
-    }
-
-    // we assume all dependencies are under the same directory as the main file.
-    env.asset_resolver.set_search_paths({file_path.parent_path().string()});
-
-    tinyusdz::tydra::RenderScene render_scene;
-    bool convert_ok = converter.ConvertToRenderScene(env, &render_scene);
-    if (!converter.GetWarning().empty())
-    {
-        Log(Warn, "USDLoader: ConvertToRenderScene WARN: {}", converter.GetWarning());
-    }
-
-    if (!convert_ok)
-    {
-        Log(Error, "USDLoader: Failed to convert USD Stage to OpenGL-like data structure: {}", converter.GetError());
+        Log(Error, "USDLoader: Failed to convert USD Stage to render data: {}", result.error);
         return nullptr;
     }
 
+    const auto &render_scene = result.scene;
+
+    int32_t root_id = -1;
+    if (auto it = render_scene.node_by_path.find("/" + render_scene.default_prim);
+        !render_scene.default_prim.empty() && it != render_scene.node_by_path.end())
+    {
+        root_id = it->second;
+    }
+    else if (!render_scene.root_nodes.empty())
+    {
+        root_id = render_scene.root_nodes.front();
+    }
+
+    if (root_id < 0)
+    {
+        Log(Error, "USDLoader: no root prim in {}", asset_root.path.string());
+        return nullptr;
+    }
+
+    std::unordered_map<int32_t, std::shared_ptr<const Image2D>> decoded_images;
     USDLoaderContext ctx{
         .scene = scene,
         .asset_root = asset_root,
         .stage = stage,
         .render_scene = render_scene,
+        .decoded_images = decoded_images,
     };
 
-    return LoadNode(render_scene.nodes[render_scene.default_root_node], ctx);
+    return LoadNode(render_scene.nodes[static_cast<size_t>(root_id)], ctx);
 }
 
 std::shared_ptr<SceneNode> USDLoader::Load(Scene *scene)
 {
-    tinyusdz::Stage stage;
-    std::string warn;
-    std::string err;
-
     auto path_string = asset_root_.path.string();
 
     auto data = FileManager::GetNativeFileManager()->Read(asset_root_);
 
     if (data.empty())
     {
-        Log(Error, "USDLoader: failed to load file {}. {}", path_string, err);
+        Log(Error, "USDLoader: failed to load file {}", path_string);
         return nullptr;
     }
 
+    lightusd::Stage stage;
+    std::string warn;
+    std::string err;
+
     // Auto detect USDA/USDC/USDZ
-    bool ret = tinyusdz::LoadUSDFromMemory(reinterpret_cast<uint8_t *>(data.data()), data.size(), path_string, &stage,
-                                           &warn, &err);
+    bool ret =
+        lightusd::LoadUSDFromMemory(reinterpret_cast<const uint8_t *>(data.data()), data.size(), &stage, &warn, &err);
 
     if (!warn.empty())
     {
@@ -682,10 +635,7 @@ std::shared_ptr<SceneNode> USDLoader::Load(Scene *scene)
 
     if (!ret)
     {
-        if (!err.empty())
-        {
-            Log(Error, "USDLoader: loading file {} failed. {}", path_string, err);
-        }
+        Log(Error, "USDLoader: loading file {} failed. {}", path_string, err);
         return nullptr;
     }
 

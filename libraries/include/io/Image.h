@@ -47,7 +47,10 @@ public:
     // Handles BGRA swizzle and linear-to-sRGB conversion for HDR formats.
     static Image2D CreateFromRawPixels(const uint8_t *data, unsigned width, unsigned height, PixelFormat source_format);
 
+    // decodes 8-bit images to R8G8B8A8Unorm and HDR images to RGBAFloat16.
+    // the string overload searches the packed folder, then the generated folder.
     bool LoadFromFile(const std::string &file_path);
+    bool LoadFromFile(const Path &file_path);
 
     bool CopyFrom(const Image2D &other);
 
@@ -209,6 +212,8 @@ public:
     }
 
 private:
+    bool Decode(const std::vector<char> &data, const std::string &file_path);
+
     template <typename T> void SetPixel(unsigned x, unsigned y, const T &value)
     {
         AccessPixel<T>(x, y) = value;
