@@ -17,6 +17,7 @@ class Intersection;
 class SkyRenderProxy;
 class DirectionalLightRenderProxy;
 class BindlessManager;
+struct MaterialResource;
 
 class SceneRenderProxy : public RenderProxy
 {
@@ -72,6 +73,19 @@ public:
         return new_materials_;
     }
 
+    // the materials whose parameters changed this frame, without the new ones, which start from their changed
+    // parameters
+    [[nodiscard]] const auto &GetUpdatedMaterialProxiesThisFrame() const
+    {
+        return updated_materials_;
+    }
+
+    // whether a material changed its emission this frame
+    [[nodiscard]] bool HasEmissionChangedThisFrame() const
+    {
+        return emission_changed_;
+    }
+
     RenderProxy *AddRenderProxy(std::unique_ptr<RenderProxy> &&proxy);
 
     void RemoveRenderProxy(RenderProxy *proxy);
@@ -82,6 +96,9 @@ public:
     MaterialRenderProxy *AddMaterial(std::unique_ptr<MaterialRenderProxy> &&material);
 
     void RemoveMaterial(MaterialRenderProxy *material);
+
+    // the material takes the parameters of material_resource
+    void UpdateMaterial(MaterialRenderProxy *material, const MaterialResource &material_resource);
 
     void SetCamera(CameraRenderProxy *camera)
     {
@@ -157,6 +174,7 @@ private:
 
     std::vector<std::unique_ptr<MaterialRenderProxy>> materials_;
     std::unordered_set<MaterialRenderProxy *> new_materials_;
+    std::unordered_set<MaterialRenderProxy *> updated_materials_;
     std::vector<std::unique_ptr<MaterialRenderProxy>> deleted_materials_;
     std::unordered_set<uint32_t> free_material_ids_;
 
@@ -164,6 +182,7 @@ private:
 
     bool need_bvh_ = false;
     bool need_bvh_update_ = true;
+    bool emission_changed_ = false;
 };
 
 extern template void SceneRenderProxy::Intersect<true>(const Ray &ray, Intersection &intersection) const;

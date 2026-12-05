@@ -201,9 +201,14 @@ void SceneRenderProxy::Update(RHIContext *rhi, const CameraRenderProxy &camera, 
     RenderProxy::Update(rhi, camera, config);
 
     // any change to the scene should trigger canvas re-draw since pixel history makes no sense now
-    if (!GetPrimitiveChangeList().empty())
+    if (!GetPrimitiveChangeList().empty() || !updated_materials_.empty())
     {
         camera_->MarkPixelDirty();
+    }
+
+    for (auto *material : updated_materials_)
+    {
+        material->UploadParameters(rhi);
     }
 
     for (auto *material : new_materials_)
@@ -254,6 +259,8 @@ void SceneRenderProxy::EndUpdate(RHIContext *rhi)
     primitive_changes_.clear();
 
     new_materials_.clear();
+    updated_materials_.clear();
+    emission_changed_ = false;
 
     auto deferred_deletion_proxies =
         std::make_shared<std::vector<std::unique_ptr<RenderProxy>>>(std::move(deleted_proxies_));
@@ -432,11 +439,26 @@ void SceneRenderProxy::RemoveMaterial(MaterialRenderProxy *material)
     auto material_id = material->GetRenderIndex();
     free_material_ids_.insert(material_id);
 
-    // it is possible a material is added and removed in the same frame
+    // it is possible a material is added or updated and removed in the same frame
     new_materials_.erase(material);
+    updated_materials_.erase(material);
 
     deleted_materials_.emplace_back(std::move(materials_[material_id]));
 
     material->SetIndex(UINT_MAX);
+}
+
+void SceneRenderProxy::UpdateMaterial(MaterialRenderProxy *material, const MaterialResource &material_resource)
+{
+    if (material->UpdateParameters(material_resource))
+    {
+        emission_changed_ = true;
+    }
+
+    // a material added this frame initializes its render resources from the parameters it has by then
+    if (!new_materials_.contains(material))
+    {
+        updated_materials_.insert(material);
+    }
 }
 } // namespace sparkle

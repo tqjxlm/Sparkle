@@ -100,17 +100,16 @@ std::string GetSceneConfigValue()
     return scene_config->Get();
 }
 
+// the camera's world pose, so a camera under another parent restores the same view
 nlohmann::json BuildCameraJson(const CameraComponent *camera)
 {
-    const auto &transform = camera->GetLocalTransform();
-    const auto &translation = transform.GetTranslation();
-    const auto &rotation = transform.GetRotation();
-    const auto &scale = transform.GetScale();
+    const auto pose = camera->GetWorldPose();
+    const auto &translation = pose.GetTranslation();
+    const auto &rotation = pose.GetRotation();
 
     nlohmann::json camera_json = nlohmann::json::object();
     camera_json["translation"] = {translation.x(), translation.y(), translation.z()};
     camera_json["rotation"] = {rotation.x(), rotation.y(), rotation.z(), rotation.w()};
-    camera_json["scale"] = {scale.x(), scale.y(), scale.z()};
     camera_json["focus_distance"] = camera->GetAttribute().focus_distance;
 
     return camera_json;
@@ -228,15 +227,6 @@ std::optional<SessionManager::CameraState> ParseCameraState(const nlohmann::json
     if (rotation_it == camera_json.end() || !ReadVector4(*rotation_it, state.rotation))
     {
         return std::nullopt;
-    }
-
-    auto scale_it = camera_json.find("scale");
-    if (scale_it != camera_json.end())
-    {
-        if (!ReadVector3(*scale_it, state.scale))
-        {
-            return std::nullopt;
-        }
     }
 
     auto focus_distance_it = camera_json.find("focus_distance");
@@ -357,7 +347,7 @@ void SessionManager::ApplyCamera(CameraComponent *camera)
 
     const auto &state = *pending_camera_;
     const Rotation rotation = utilities::Vector4AsQuaternion(state.rotation);
-    camera->GetNode()->SetTransform(state.translation, rotation, state.scale);
+    camera->SetWorldPose(state.translation, rotation);
 
     if (state.focus_distance)
     {

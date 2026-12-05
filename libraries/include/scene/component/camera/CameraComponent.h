@@ -33,6 +33,18 @@ public:
     // dispatch time, so swapping the main camera needs no rebinding.
     [[nodiscard]] static std::vector<std::unique_ptr<EventSubscription>> BindSceneInput(Scene &scene);
 
+#pragma region Pose
+
+    // the camera's world pose, which its render proxy gets: the world position and the rotation from world to camera
+    // space. the node's local transform holds the pose relative to the parent node in the same convention: the parent's
+    // transform moves the position, and only the parent's rotation turns the view
+    [[nodiscard]] Transform GetWorldPose() const;
+
+    // places the camera at a world pose under its parent node, which keeps its transform
+    void SetWorldPose(const Vector3 &position, const Rotation &rotation);
+
+#pragma endregion
+
 #pragma region Attributes
 
     [[nodiscard]] auto GetAttribute() const
@@ -87,6 +99,11 @@ protected:
                                  std::vector<std::function<void()>> &updates) override;
 
 private:
+    [[nodiscard]] Transform GetRenderTransform() const override
+    {
+        return GetWorldPose();
+    }
+
     void MarkAttributeDirty();
 
     Attribute attribute_;

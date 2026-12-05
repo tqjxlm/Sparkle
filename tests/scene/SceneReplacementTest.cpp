@@ -4,6 +4,7 @@
 #include "application/RenderFramework.h"
 #include "core/RenderProxy.h"
 #include "core/task/TaskManager.h"
+#include "renderer/proxy/MaterialRenderProxy.h"
 #include "renderer/proxy/SceneRenderProxy.h"
 #include "scene/Scene.h"
 #include "scene/SceneManager.h"
@@ -13,6 +14,7 @@
 #include "scene/material/LambertianMaterial.h"
 #include "scene/material/MaterialManager.h"
 
+#include <algorithm>
 #include <atomic>
 #include <memory>
 
@@ -63,7 +65,8 @@ private:
 
 // reloads the scene twice in one frame, with a component attached in between: the second load replaces the scene
 // while the first still runs and while render commands of the replaced components are queued. it then destroys a
-// scene of its own that the render thread knows. the scene and the render thread must hold what the last load
+// scene of its own that the render thread knows, while another scene of its own uses the same material and must keep
+// its render proxy of it and get its parameter changes. the scene and the render thread must hold what the last load
 // brought and nothing else, and the frame must match the ground truth of a scene loaded once.
 class SceneReplacementTest : public TestCase
 {
@@ -106,6 +109,12 @@ public:
 
         case Phase::DestroyOwnScene:
             DestroyOwnScene();
+            phase_ = Phase::DestroySharingScene;
+            return Result::Pending;
+
+        case Phase::DestroySharingScene:
+            sharing_scene_.reset();
+            Expect(!own_material_->IsInAnyScene(), "a material no destroyed scene used is in no scene");
             phase_ = Phase::WaitRendered;
             wait_until_frame_ = frame_ + SettleFrames;
             return Result::Pending;
@@ -145,6 +154,7 @@ private:
         WaitLoaded,
         BuildOwnScene,
         DestroyOwnScene,
+        DestroySharingScene,
         WaitRendered,
         Screenshot,
     };
@@ -196,25 +206,52 @@ private:
 
     void BuildOwnScene()
     {
-        own_scene_ = std::make_unique<Scene>();
         own_material_ = MaterialManager::Instance().CreateMaterial<LambertianMaterial>({.name = "OwnSceneMaterial"});
 
+        own_scene_ = std::make_unique<Scene>();
+        AddSphere(own_scene_.get());
+
+        sharing_scene_ = std::make_unique<Scene>();
+        AddSphere(sharing_scene_.get());
+    }
+
+    void AddSphere(Scene *scene)
+    {
         auto sphere = std::make_shared<SpherePrimitive>();
         sphere->SetMaterial(own_material_);
 
-        auto sphere_node = std::make_shared<SceneNode>(own_scene_.get(), "OwnSceneSphere");
+        auto sphere_node = std::make_shared<SceneNode>(scene, "OwnSceneSphere");
         sphere_node->AddComponent(sphere);
-        own_scene_->GetRootNode()->AddChild(sphere_node);
+        scene->GetRootNode()->AddChild(sphere_node);
     }
 
     void DestroyOwnScene()
     {
-        Expect(own_material_->GetRenderProxy() != nullptr, "the material of the built scene has a render proxy");
+        auto *own_proxy = own_scene_->GetMaterialRenderProxy(own_material_.get());
+        auto *sharing_proxy = sharing_scene_->GetMaterialRenderProxy(own_material_.get());
+        Expect(own_proxy != nullptr && sharing_proxy != nullptr,
+               "each scene using the material has a render proxy of it");
+        Expect(own_proxy != sharing_proxy, "scenes sharing a material hold render proxies of their own");
 
         own_scene_.reset();
 
-        Expect(own_material_->GetRenderProxy() == nullptr,
-               "a destroyed scene releases the render proxy of its material");
+        Expect(sharing_scene_->GetMaterialRenderProxy(own_material_.get()) == sharing_proxy,
+               "a destroyed scene leaves the render proxy of a material another scene shares");
+
+        const Vector3 base_color(1.f, 0.f, 0.f);
+        own_material_->SetBaseColor(base_color);
+        sharing_scene_->ProcessChange();
+
+        RunOnRenderThread([this, scene_proxy = sharing_scene_->GetRenderProxy(), sharing_proxy, base_color] {
+            Expect(std::ranges::any_of(scene_proxy->GetMaterialProxies(),
+                                       [sharing_proxy](const auto &proxy) { return proxy.get() == sharing_proxy; }),
+                   "the render thread keeps the render proxy of a material another scene shares");
+
+            const auto data = sharing_proxy->GetRenderData();
+            const Vector3 received(data.baseColor[0], data.baseColor[1], data.baseColor[2]);
+            Expect((received - base_color).norm() < 1e-6f,
+                   "a parameter change reaches the scene that still shares the material");
+        });
     }
 
     template <typename Task> void RunOnRenderThread(Task &&task)
@@ -234,8 +271,9 @@ private:
     size_t primitive_count_ = 0;
     RenderProxyCount probe_proxies_;
 
-    std::unique_ptr<Scene> own_scene_;
     std::shared_ptr<Material> own_material_;
+    std::unique_ptr<Scene> own_scene_;
+    std::unique_ptr<Scene> sharing_scene_;
 
     std::shared_ptr<ScreenshotRequest> screenshot_;
 

@@ -18,6 +18,7 @@ class RenderableComponent;
 class CameraComponent;
 class SceneRenderProxy;
 class Material;
+class MaterialRenderProxy;
 class DirectionalLight;
 class SkyLight;
 
@@ -75,6 +76,13 @@ public:
 
     // main thread. the component leaves the scene before its render state change is sent
     void RemoveRenderStateChange(RenderableComponent *component);
+
+    // main thread. the parameters of a material the scene uses changed
+    void AddMaterialChange(Material *material);
+
+    // the scene's render proxy of a material it uses, or null. the render thread holds it, or will once the render
+    // commands queued so far ran: the main thread passes it to render commands and never dereferences it
+    [[nodiscard]] MaterialRenderProxy *GetMaterialRenderProxy(Material *material) const;
 
     // main thread. the material's render proxy reaches the render thread with its first registration
     void RegisterMaterial(Material *material);
@@ -147,9 +155,19 @@ public:
 private:
     static std::unique_ptr<SceneRenderProxy> CreateRenderProxy();
 
-    void AddMaterialRenderProxy(Material *material);
+    struct MaterialUsage
+    {
+        uint32_t count = 0;
 
-    void RemoveMaterialRenderProxy(Material *material);
+        MaterialRenderProxy *render_proxy = nullptr;
+
+        // in material_changes_
+        bool changed = false;
+    };
+
+    void AddMaterialRenderProxy(Material *material, MaterialUsage &usage);
+
+    void RemoveMaterialRenderProxy(Material *material, MaterialUsage &usage);
 
     void SendMainCamera();
 
@@ -161,9 +179,10 @@ private:
     std::unique_ptr<SceneNode> root_node_;
 
     std::unordered_set<PrimitiveComponent *> primitives_;
-    std::unordered_map<Material *, uint32_t> material_usage_;
+    std::unordered_map<Material *, MaterialUsage> material_usage_;
 
     std::vector<RenderableComponent *> render_state_changes_;
+    std::vector<Material *> material_changes_;
 
     // in attach order
     std::vector<CameraComponent *> cameras_;

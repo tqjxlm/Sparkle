@@ -86,7 +86,7 @@ std::unique_ptr<RenderProxy> PrimitiveComponent::CreateRenderProxy()
 {
     auto proxy = CreatePrimitiveRenderProxy();
 
-    proxy->SetMaterialRenderProxy(material_->GetRenderProxy());
+    proxy->SetMaterialRenderProxy(node_->GetScene()->GetMaterialRenderProxy(material_.get()));
 
     return proxy;
 }

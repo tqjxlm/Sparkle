@@ -28,6 +28,7 @@ Notes:
 * On import, each USD `Material` becomes one `Material`, shared by every mesh bound to it. A mesh without a material binding gets the default material.
 * On import, a mesh with `GeomSubset` material bindings (family `materialBind`) becomes one `MeshPrimitive` per subset on the mesh's node, each holding only its faces and their vertices, plus one with the mesh's own binding for the faces no subset holds. Each exports as its own `GeomMesh`.
 * On import, an orbit camera is reconstructed from the camera `Xform` and `focusDistance`: the orbit center is assumed to be the focus point.
+* A camera node's transform holds the camera's position and its world-to-camera rotation relative to the parent node. A parent's transform moves the camera, and only the parent's rotation turns its view, so a camera keeps its view of the scene under the converted root of a Y-up or non-meter stage.
 * Asset references inside a USD file are resolved in the same storage domain as the file itself (packaged resource vs. generated file), see `Path` in [libraries/include/core/Path.h](../libraries/include/core/Path.h).
 
 ## Known limitations

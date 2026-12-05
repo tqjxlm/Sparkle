@@ -154,7 +154,7 @@ private:
     // call once the render thread ran the render commands queued so far
     void CheckRenderThread(Scene *scene, std::optional<Vector3> position, const std::string &when)
     {
-        const auto *material_proxy = material_->GetRenderProxy();
+        const auto *material_proxy = scene->GetMaterialRenderProxy(material_.get());
         Expect((material_proxy != nullptr) == position.has_value(),
                "the material has a render proxy only while the sphere is attached, " + when);
 

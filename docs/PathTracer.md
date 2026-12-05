@@ -28,7 +28,7 @@ The BSDF can be evaluated for any direction pair (`EvaluatePbrBsdf` / `PbrBxDF`)
 
 * **Light choice**: the sky or an emissive triangle, half and half when the scene has both.
 * **Sky**: an alias table over the sky map's luminance times texel solid angle, at up to 128x128 texels per cube face, built on the CPU when the sky proxy initializes for the gpu pipeline (`SkyRenderProxy::GetSamplingTable`). A direction is uniform within its texel, so its pdf is exact for any direction, which MIS needs for escaped rays.
-* **Emissive triangles**: an alias table over every emissive mesh triangle in world space, weighted by area times the material's emitted luminance averaged over its texture ([EmissiveTriangles](../libraries/include/renderer/resource/EmissiveTriangles.h)). A point is uniform on its triangle. A per-instance offset buffer maps a BSDF ray's hit to its triangle for MIS. The table rebuilds on the CPU when primitives are added, removed or moved between slots, when an emissive primitive's transform changes, or when materials are created; a moving emitter therefore rebuilds every frame.
+* **Emissive triangles**: an alias table over every emissive mesh triangle in world space, weighted by area times the material's emitted luminance averaged over its texture ([EmissiveTriangles](../libraries/include/renderer/resource/EmissiveTriangles.h)). A point is uniform on its triangle. A per-instance offset buffer maps a BSDF ray's hit to its triangle for MIS. The table rebuilds on the CPU when primitives are added, removed or moved between slots, when an emissive primitive's transform changes, when materials are created, or when a material's emission changes; a moving emitter therefore rebuilds every frame.
 
 ## Validation
 
