@@ -19,6 +19,9 @@ primitive_move,x,x,x,x,x,x
 primitive_churn,,x,,,,x
 deferred_primitive_churn,,,,,,x
 gpu_primitive_churn,,,,,,x
+mesh_sharing,,x,,,,x
+gpu_mesh_sharing,,,,,,x
+cpu_intersection_transform,,x,,,,x
 usd_round_trip,,x,,,,
 input_injection,x,x,x,x,x,x
 cook_targets,x,x,x,x,x,x

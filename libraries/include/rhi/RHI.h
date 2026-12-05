@@ -233,8 +233,7 @@ public:
 
     virtual RHIResourceRef<RHIImageView> CreateImageView(RHIImage *image, const RHIImageView::Attribute &attribute) = 0;
 
-    virtual RHIResourceRef<RHIBLAS> CreateBLAS(const TransformMatrix &transform,
-                                               const RHIResourceRef<RHIBuffer> &vertex_buffer,
+    virtual RHIResourceRef<RHIBLAS> CreateBLAS(const RHIResourceRef<RHIBuffer> &vertex_buffer,
                                                const RHIResourceRef<RHIBuffer> &index_buffer, uint32_t num_primitive,
                                                uint32_t num_vertex, const std::string &name) = 0;
     virtual RHIResourceRef<RHITLAS> CreateTLAS(const std::string &name) = 0;

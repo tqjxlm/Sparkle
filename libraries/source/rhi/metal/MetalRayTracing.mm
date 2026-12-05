@@ -44,11 +44,12 @@ static id<MTLAccelerationStructure> NewAccelerationStructureWithDescriptor(
     return acceleration_structure;
 }
 
-static void FillBLASDescriptor(const MetalBLAS *blas, uint32_t instance_index, uint32_t primitive_id,
+// an instance of the BLAS at blas_index of the instanced acceleration structures, placed by the transform
+static void FillBLASDescriptor(const TransformMatrix &transform, uint32_t blas_index, uint32_t primitive_id,
                                MTLAccelerationStructureUserIDInstanceDescriptor &out_descriptor)
 {
     out_descriptor = {};
-    out_descriptor.accelerationStructureIndex = instance_index;
+    out_descriptor.accelerationStructureIndex = blas_index;
     out_descriptor.userID = primitive_id;
 
     // we do not support ray tracing pipeline yet, so no need to use function table
@@ -57,7 +58,6 @@ static void FillBLASDescriptor(const MetalBLAS *blas, uint32_t instance_index, u
     out_descriptor.mask = 0xffffffff;
 
     // metal assumes that the bottom row is (0, 0, 0, 1)
-    const auto &transform = blas->GetTransform();
     for (int column = 0; column < 4; column++)
     {
         for (int row = 0; row < 3; row++)
@@ -123,6 +123,9 @@ void MetalTLAS::Build()
 {
     std::vector<std::pair<uint32_t, MetalBLAS *>> instances;
     instances.reserve(all_blas_.size());
+    // instances may share a BLAS, which the instanced acceleration structures list once
+    std::vector<MetalBLAS *> distinct_blas;
+    blas_indices_.clear();
     size_t dirty_blas_count = 0;
     for (auto primitive_id = 0u; primitive_id < all_blas_.size(); primitive_id++)
     {
@@ -131,25 +134,29 @@ void MetalTLAS::Build()
         if (blas)
         {
             instances.emplace_back(primitive_id, blas);
-            if (blas->IsDirty())
+            if (blas_indices_.try_emplace(blas, static_cast<uint32_t>(distinct_blas.size())).second)
             {
-                dirty_blas_count++;
+                distinct_blas.push_back(blas);
+                if (blas->IsDirty())
+                {
+                    dirty_blas_count++;
+                }
             }
         }
     }
 
-    const size_t blas_count = instances.size();
-    if (blas_count == 0)
+    const size_t instance_count = instances.size();
+    if (instance_count == 0)
     {
         return;
     }
 
     primitive_to_instance_.assign(all_blas_.size(), InvalidInstanceIndex);
 
-    // a buffer of BLAS descriptors. each descriptor represents a BLAS, with its own transformation matrix.
+    // a buffer of instance descriptors. each descriptor places a BLAS with its own transformation matrix.
     blas_descriptor_buffer_ = context->GetRHI()->CreateBuffer(
         {
-            .size = sizeof(MTLAccelerationStructureUserIDInstanceDescriptor) * blas_count,
+            .size = sizeof(MTLAccelerationStructureUserIDInstanceDescriptor) * instance_count,
             .usages = RHIBuffer::BufferUsage::StorageBuffer,
             .mem_properties = RHIMemoryProperty::HostVisible | RHIMemoryProperty::HostCoherent,
             .is_dynamic = false,
@@ -179,11 +186,8 @@ void MetalTLAS::Build()
 
     std::vector<MetalBLAS *> built_blas;
     built_blas.reserve(dirty_blas_count);
-    for (size_t instance_index = 0; instance_index < instances.size(); instance_index++)
+    for (auto *blas : distinct_blas)
     {
-        const auto [primitive_id, blas] = instances[instance_index];
-        primitive_to_instance_[primitive_id] = static_cast<uint32_t>(instance_index);
-
         if (blas->IsDirty())
         {
             blas->Build(command_encoder, scratch_buffer_);
@@ -198,8 +202,15 @@ void MetalTLAS::Build()
                 built_blas.push_back(blas);
             }
         }
+    }
 
-        FillBLASDescriptor(blas, static_cast<uint32_t>(instance_index), primitive_id, blas_descriptors[instance_index]);
+    for (size_t instance_index = 0; instance_index < instance_count; instance_index++)
+    {
+        const auto [primitive_id, blas] = instances[instance_index];
+        primitive_to_instance_[primitive_id] = static_cast<uint32_t>(instance_index);
+
+        FillBLASDescriptor(transforms_[primitive_id], blas_indices_.at(blas), primitive_id,
+                           blas_descriptors[instance_index]);
     }
 
     blas_descriptor_buffer_->UnLock();
@@ -271,10 +282,10 @@ void MetalTLAS::Build()
             compacted_count, built_blas.size(), source_bytes, resident_bytes, saved_percentage);
     }
 
-    blas_array_ = [[NSMutableArray alloc] initWithCapacity:blas_count];
-    for (const auto &instance : instances)
+    blas_array_ = [[NSMutableArray alloc] initWithCapacity:distinct_blas.size()];
+    for (const auto *blas : distinct_blas)
     {
-        [blas_array_ addObject:instance.second->GetAccelerationStructure()];
+        [blas_array_ addObject:blas->GetAccelerationStructure()];
     }
 
     UpdateDescriptor();
@@ -347,28 +358,18 @@ void MetalTLAS::Bind(id<MTLCommandEncoder> encoder, RHIShaderStage stage, unsign
         break;
     }
 
-    for (const auto &blas : GetBlasArray())
+    for (id<MTLAccelerationStructure> blas in blas_array_)
     {
-        if (!blas)
-        {
-            continue;
-        }
-
-        auto *rhi_blas = RHICast<MetalBLAS>(blas);
         switch (stage)
         {
         case RHIShaderStage::Vertex:
-            [render_encoder useResource:rhi_blas->GetAccelerationStructure()
-                                  usage:MTLResourceUsageRead
-                                 stages:MTLRenderStageVertex];
+            [render_encoder useResource:blas usage:MTLResourceUsageRead stages:MTLRenderStageVertex];
             break;
         case RHIShaderStage::Pixel:
-            [render_encoder useResource:rhi_blas->GetAccelerationStructure()
-                                  usage:MTLResourceUsageRead
-                                 stages:MTLRenderStageFragment];
+            [render_encoder useResource:blas usage:MTLResourceUsageRead stages:MTLRenderStageFragment];
             break;
         case RHIShaderStage::Compute:
-            [compute_encoder useResource:rhi_blas->GetAccelerationStructure() usage:MTLResourceUsageRead];
+            [compute_encoder useResource:blas usage:MTLResourceUsageRead];
             break;
         default:
             UnImplemented(stage);
@@ -389,7 +390,7 @@ void MetalTLAS::Update(const std::unordered_set<uint32_t> &instances_to_update)
 
         auto *blas = RHICast<MetalBLAS>(all_blas_[primitive_id]);
         const auto instance_index = primitive_to_instance_[primitive_id];
-        if (!blas || instance_index == InvalidInstanceIndex || instance_index >= blas_array_.count || blas->IsDirty())
+        if (!blas || instance_index == InvalidInstanceIndex || !blas_indices_.contains(blas) || blas->IsDirty())
         {
             Build();
             return;
@@ -404,14 +405,11 @@ void MetalTLAS::Update(const std::unordered_set<uint32_t> &instances_to_update)
         auto *blas = RHICast<MetalBLAS>(all_blas_[primitive_id]);
         const auto instance_index = primitive_to_instance_[primitive_id];
 
-        [blas_array_ replaceObjectAtIndex:instance_index withObject:blas->GetAccelerationStructure()];
-
-        FillBLASDescriptor(blas, instance_index, primitive_id, blas_descriptors[instance_index]);
+        FillBLASDescriptor(transforms_[primitive_id], blas_indices_.at(blas), primitive_id,
+                           blas_descriptors[instance_index]);
     }
 
     blas_descriptor_buffer_->UnLock();
-
-    UpdateDescriptor();
 
     MTLAccelerationStructureSizes accel_sizes =
         [context->GetDevice() accelerationStructureSizesWithDescriptor:tlas_descriptor_];

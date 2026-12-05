@@ -14,14 +14,15 @@
 
 namespace sparkle
 {
-static VkAccelerationStructureInstanceKHR GetInstance(VulkanBLAS *blas, uint32_t primitive_id)
+static VkAccelerationStructureInstanceKHR GetInstance(VulkanBLAS *blas, const TransformMatrix &transform,
+                                                      uint32_t primitive_id)
 {
     if (blas->IsDirty())
     {
         blas->Build();
     }
 
-    auto instance = blas->GetDescriptor();
+    auto instance = blas->GetDescriptor(transform);
     instance.instanceCustomIndex = primitive_id;
     return instance;
 }
@@ -144,7 +145,7 @@ void VulkanTLAS::Build()
             continue;
         }
 
-        instances[primitive_id] = GetInstance(blas, primitive_id);
+        instances[primitive_id] = GetInstance(blas, transforms_[primitive_id], primitive_id);
     }
 
     context->GetRHI()->RecreateBuffer(
@@ -176,7 +177,8 @@ void VulkanTLAS::Update(const std::unordered_set<uint32_t> &instances_to_update)
 
     for (auto primitive_id : instances_to_update)
     {
-        instances.push_back(GetInstance(RHICast<VulkanBLAS>(all_blas_[primitive_id]), primitive_id));
+        instances.push_back(
+            GetInstance(RHICast<VulkanBLAS>(all_blas_[primitive_id]), transforms_[primitive_id], primitive_id));
         indices.push_back(primitive_id);
     }
 

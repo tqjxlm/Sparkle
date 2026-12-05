@@ -52,6 +52,10 @@ thirdparty/               dependencies as git submodules, plus a vendored Fideli
 | `SessionManager`  | [libraries/include/application/SessionManager.h](../libraries/include/application/SessionManager.h) | save and load session state                 |
 | `InputManager`    | [libraries/include/application/InputManager.h](../libraries/include/application/InputManager.h)     | input pipeline (see Input.md)               |
 
+## Shared Geometry
+
+Primitives that share a `Mesh` share its GPU geometry: their render proxies hold one [MeshRenderResource](../libraries/include/renderer/resource/MeshRenderResource.h) with the vertex, index and vertex attribute buffers, the BLAS of the gpu pipeline and the BVH of the cpu path tracer, all in object space. The render thread caches one per mesh and ray tracing mode while a proxy holds it, and the last proxy releases it through deferred deletion. Everything per instance stays on the proxy: the model uniform buffer, transform, material and primitive index. The gpu pipeline writes each instance's transform into its TLAS instance, and the cpu path tracer transforms rays into object space, so moving a primitive refits the TLAS and never touches the shared geometry. A loader that reuses one `Mesh` for many nodes therefore uploads and builds it once.
+
 ## Threading
 
 The main thread owns the scene graph (`Scene`, `SceneNode`, components) and the render thread owns the render proxies behind it (`SceneRenderProxy`, with one proxy per renderable component and per material). A component reaches its proxy only through render tasks (`TaskManager::RunInRenderThread`), which capture raw pointers to the component and to the scene render proxy. These rules keep those pointers valid:

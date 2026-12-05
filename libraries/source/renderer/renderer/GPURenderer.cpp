@@ -329,6 +329,7 @@ void GPURenderer::Update()
                 const auto &blas = mesh->GetAccelerationStructure();
 
                 tlas_->SetBLAS(blas.get(), primitive->GetPrimitiveIndex());
+                tlas_->SetTransform(primitive->GetTransform().GetMatrix(), primitive->GetPrimitiveIndex());
             }
             else
             {
@@ -344,6 +345,7 @@ void GPURenderer::Update()
             need_rebuild_tlas = true;
             break;
         case SceneRenderProxy::PrimitiveChangeType::Update:
+            tlas_->SetTransform(primitive->GetTransform().GetMatrix(), to);
             primitives_to_update.insert(to);
             break;
         default:
