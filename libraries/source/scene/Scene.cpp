@@ -3,15 +3,20 @@
 #include "core/Profiler.h"
 #include "core/ThreadManager.h"
 #include "core/task/TaskManager.h"
+#include "renderer/proxy/CameraRenderProxy.h"
+#include "renderer/proxy/DirectionalLightRenderProxy.h"
 #include "renderer/proxy/MaterialRenderProxy.h"
 #include "renderer/proxy/SceneRenderProxy.h"
+#include "renderer/proxy/SkyRenderProxy.h"
 #include "scene/SceneManager.h"
 #include "scene/SceneNode.h"
 #include "scene/component/camera/CameraComponent.h"
+#include "scene/component/light/DirectionalLight.h"
 #include "scene/component/light/SkyLight.h"
 #include "scene/component/primitive/PrimitiveComponent.h"
 #include "scene/material/Material.h"
 
+#include <functional>
 #include <iterator>
 #include <queue>
 #include <ranges>
@@ -69,7 +74,8 @@ Scene::~Scene()
 {
     Cleanup();
 
-    // the removal commands of the destroyed components capture the scene render proxy
+    // the removal commands of the detached components and materials capture the scene render proxy, which dies with
+    // the scene
     TaskManager::FlushRenderThread();
 }
 
@@ -102,67 +108,86 @@ void Scene::ProcessChange()
 {
     PROFILE_SCOPE("Scene::ProcessChange");
 
-    std::queue<SceneNode *> q;
-    q.emplace(root_node_.get());
+    root_node_->PropagateTransformChange();
 
-    while (!q.empty())
+    std::vector<std::function<void()>> updates;
+    for (auto *component : render_state_changes_)
     {
-        auto count = q.size();
-        for (unsigned i = 0; i < count; i++)
-        {
-            SceneNode *node = q.front();
-            q.pop();
-
-            if (node->IsTransformDirty())
-            {
-                node->UpdateDirtyTransform();
-            }
-
-            for (const auto &child : node->GetChildren())
-            {
-                q.emplace(child.get());
-            }
-        }
+        component->CollectRenderUpdates(updates);
     }
+    render_state_changes_.clear();
+
+    if (updates.empty())
+    {
+        return;
+    }
+
+    TaskManager::RunInRenderThread([batch = std::move(updates)]() {
+        for (const auto &update : batch)
+        {
+            update();
+        }
+    });
+}
+
+void Scene::AddRenderStateChange(RenderableComponent *component)
+{
+    render_state_changes_.push_back(component);
+}
+
+void Scene::RemoveRenderStateChange(RenderableComponent *component)
+{
+    std::erase(render_state_changes_, component);
 }
 
 void Scene::RecreateRenderProxy()
 {
+    // the main thread waits, so this runs the main thread's scene management, and the render commands it queues run at
+    // once
     ASSERT(ThreadManager::IsInRenderThread());
 
     Log(Info, "Recreating render proxy for the whole scene");
 
-    root_node_->Traverse([](SceneNode *node) {
+    std::vector<RenderableComponent *> renderables;
+    root_node_->Traverse([&renderables](SceneNode *node) {
         for (const auto &component : node->GetComponents())
         {
             if (component->IsRenderable())
             {
-                static_cast<RenderableComponent *>(component.get())->DestroyRenderProxy();
+                auto *renderable = static_cast<RenderableComponent *>(component.get());
+                if (renderable->GetRenderProxy())
+                {
+                    renderables.push_back(renderable);
+                }
             }
         }
     });
 
+    for (auto *renderable : renderables)
+    {
+        renderable->DestroyRenderProxy();
+    }
+
     for (auto *material : material_usage_ | std::views::keys)
     {
-        material->DestroyRenderProxy();
+        RemoveMaterialRenderProxy(material);
     }
 
     render_proxy_ = CreateRenderProxy();
 
     for (auto *material : material_usage_ | std::views::keys)
     {
-        render_proxy_->AddMaterial(material->CreateRenderProxy());
+        AddMaterialRenderProxy(material);
     }
 
-    root_node_->Traverse([](SceneNode *node) {
-        for (const auto &component : node->GetComponents())
-        {
-            if (component->IsRenderable())
-            {
-                static_cast<RenderableComponent *>(component.get())->RecreateRenderProxy();
-            }
-        }
-    });
+    for (auto *renderable : renderables)
+    {
+        renderable->RecreateRenderProxy();
+    }
+
+    SendMainCamera();
+    SendDirectionalLight();
+    SendSkyLight();
 }
 
 std::unique_ptr<SceneRenderProxy> Scene::CreateRenderProxy()
@@ -216,51 +241,139 @@ void Scene::Cleanup()
     async_state_->active.store(false);
     async_state_ = std::make_shared<SceneAsyncTask::State>();
 
-    // the render commands queued so far capture the components destroyed here
-    TaskManager::FlushRenderThread();
+    // the cameras and lights leave together, handing their roles to none of each other
+    cameras_.clear();
+    directional_lights_.clear();
+    sky_lights_.clear();
+
+    render_state_changes_.clear();
+
+    root_node_->Traverse([](SceneNode *node) {
+        for (const auto &component : node->GetComponents())
+        {
+            component->OnDetach();
+        }
+    });
 
     root_node_ = std::make_unique<SceneNode>(this, "SceneRoot", true);
-    sky_light_ = nullptr;
-    directional_light_ = nullptr;
-    main_camera_ = nullptr;
 }
 
-void Scene::UnregisterMaterial(const std::shared_ptr<Material> &material)
+void Scene::UnregisterMaterial(Material *material)
 {
-    auto *material_ptr = material.get();
-
-    if (!material_usage_.contains(material_ptr))
+    const auto usage = material_usage_.find(material);
+    if (usage == material_usage_.end())
     {
         return;
     }
 
-    material_usage_[material_ptr]--;
-
-    if (material_usage_[material_ptr] == 0)
+    if (--usage->second == 0)
     {
-        // we copy the shared_ptr in the lambda to keep the material living until proper cleanup
-        TaskManager::RunInRenderThread([scene = GetRenderProxy(), material]() {
-            scene->RemoveMaterial(material->GetRenderProxy());
-            material->DestroyRenderProxy();
-        });
+        RemoveMaterialRenderProxy(material);
 
-        material_usage_.erase(material_ptr);
+        material_usage_.erase(usage);
     }
 }
 
 void Scene::RegisterMaterial(Material *material)
 {
-    if (!material_usage_.contains(material))
+    if (material_usage_[material]++ == 0)
     {
-        TaskManager::RunInRenderThread(
-            [scene = GetRenderProxy(), material]() { scene->AddMaterial(material->CreateRenderProxy()); });
+        AddMaterialRenderProxy(material);
     }
-
-    material_usage_[material]++;
 }
 
-void Scene::SetSkyLight(SkyLight *light)
+void Scene::AddMaterialRenderProxy(Material *material)
 {
-    sky_light_ = light;
+    // the render task takes ownership: every queued render task runs, also when the render thread stops
+    TaskManager::RunInRenderThread([scene_proxy = GetRenderProxy(), proxy = material->CreateRenderProxy().release()]() {
+        scene_proxy->AddMaterial(std::unique_ptr<MaterialRenderProxy>(proxy));
+    });
+}
+
+void Scene::RemoveMaterialRenderProxy(Material *material)
+{
+    TaskManager::RunInRenderThread([scene_proxy = GetRenderProxy(), proxy = material->ReleaseRenderProxy()]() {
+        scene_proxy->RemoveMaterial(proxy);
+        proxy->Destroy();
+    });
+}
+
+void Scene::AddCamera(CameraComponent *camera)
+{
+    cameras_.push_back(camera);
+    SendMainCamera();
+}
+
+void Scene::RemoveCamera(CameraComponent *camera)
+{
+    const bool was_main = camera == GetMainCamera();
+    std::erase(cameras_, camera);
+    if (was_main)
+    {
+        SendMainCamera();
+    }
+}
+
+void Scene::AddDirectionalLight(DirectionalLight *light)
+{
+    directional_lights_.push_back(light);
+    if (light == GetDirectionalLight())
+    {
+        SendDirectionalLight();
+    }
+    else
+    {
+        Log(Warn, "multiple directional lights detected, only the first one takes effect");
+    }
+}
+
+void Scene::RemoveDirectionalLight(DirectionalLight *light)
+{
+    const bool was_active = light == GetDirectionalLight();
+    std::erase(directional_lights_, light);
+    if (was_active)
+    {
+        SendDirectionalLight();
+    }
+}
+
+void Scene::AddSkyLight(SkyLight *light)
+{
+    sky_lights_.push_back(light);
+    SendSkyLight();
+}
+
+void Scene::RemoveSkyLight(SkyLight *light)
+{
+    const bool was_active = light == GetSkyLight();
+    std::erase(sky_lights_, light);
+    if (was_active)
+    {
+        SendSkyLight();
+    }
+}
+
+void Scene::SendMainCamera()
+{
+    const auto *camera = GetMainCamera();
+    TaskManager::RunInRenderThread(
+        [scene_proxy = GetRenderProxy(), proxy = camera ? static_cast<CameraRenderProxy *>(camera->GetRenderProxy())
+                                                        : nullptr]() { scene_proxy->SetCamera(proxy); });
+}
+
+void Scene::SendDirectionalLight()
+{
+    const auto *light = GetDirectionalLight();
+    TaskManager::RunInRenderThread([scene_proxy = GetRenderProxy(),
+                                    proxy = light ? static_cast<DirectionalLightRenderProxy *>(light->GetRenderProxy())
+                                                  : nullptr]() { scene_proxy->SetDirectionalLight(proxy); });
+}
+
+void Scene::SendSkyLight()
+{
+    const auto *light = GetSkyLight();
+    TaskManager::RunInRenderThread(
+        [scene_proxy = GetRenderProxy(), proxy = light ? static_cast<SkyRenderProxy *>(light->GetRenderProxy())
+                                                       : nullptr]() { scene_proxy->SetSkyLight(proxy); });
 }
 } // namespace sparkle

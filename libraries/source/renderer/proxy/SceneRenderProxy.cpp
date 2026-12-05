@@ -365,6 +365,31 @@ void SceneRenderProxy::RemoveRenderProxy(RenderProxy *proxy)
     }
 }
 
+RenderProxy *SceneRenderProxy::ReplaceRenderProxy(RenderProxy *old_proxy, std::unique_ptr<RenderProxy> &&proxy)
+{
+    const bool is_camera = old_proxy == camera_;
+    const bool is_sky = old_proxy == sky_proxy_;
+    const bool is_directional_light = old_proxy == directional_light_;
+
+    RemoveRenderProxy(old_proxy);
+    auto *new_proxy = AddRenderProxy(std::move(proxy));
+
+    if (is_camera)
+    {
+        camera_ = new_proxy->As<CameraRenderProxy>();
+    }
+    if (is_sky)
+    {
+        sky_proxy_ = new_proxy->As<SkyRenderProxy>();
+    }
+    if (is_directional_light)
+    {
+        directional_light_ = new_proxy->As<DirectionalLightRenderProxy>();
+    }
+
+    return new_proxy;
+}
+
 MaterialRenderProxy *SceneRenderProxy::AddMaterial(std::unique_ptr<MaterialRenderProxy> &&material)
 {
     auto *material_ptr = material.get();

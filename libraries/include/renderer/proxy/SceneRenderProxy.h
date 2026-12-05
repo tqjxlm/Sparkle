@@ -76,6 +76,9 @@ public:
 
     void RemoveRenderProxy(RenderProxy *proxy);
 
+    // removes old_proxy and adds proxy in the camera, sky or directional light role old_proxy had
+    RenderProxy *ReplaceRenderProxy(RenderProxy *old_proxy, std::unique_ptr<RenderProxy> &&proxy);
+
     MaterialRenderProxy *AddMaterial(std::unique_ptr<MaterialRenderProxy> &&material);
 
     void RemoveMaterial(MaterialRenderProxy *material);

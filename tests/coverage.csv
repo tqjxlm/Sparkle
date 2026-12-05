@@ -38,6 +38,10 @@ gltf_semantics,x,x,x,,,x
 scene_load_failure,,x,x,x,,x
 scene_replacement,,x,,,,x
 render_thread_stop,,x,,,,x
+parent_move,,x,,,,x
+scene_roles,,x,,,,x
+node_reattach,,x,,,,x
+scene_removal_no_flush,,x,,,,x
 dynamic_buffer_reuse,x,x,x,x,,x
 vulkan_image_subresources,x,,x,,,x
 pass_timestamps,,x,x,,,x

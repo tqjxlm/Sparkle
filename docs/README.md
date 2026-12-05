@@ -23,4 +23,4 @@ Start with [Architecture](Architecture.md) for how the code is laid out, then pi
 | [Denoiser](Denoiser.md)        | denoising and upscaling for the gpu path tracer                       |
 | [Cooking](Cooking.md)          | build-time asset processing, artifacts, content images, compression   |
 | [Input](Input.md)              | the input pipeline, gestures and key arbitration                      |
-| [USD](USD.md)                  | USD import and export, the packaged TestScene                         |
+| [USD](USD.md)                  | USD and glTF import, USD export, the packaged TestScene               |

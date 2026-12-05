@@ -2,6 +2,8 @@
 
 #include "io/Material.h"
 
+#include <utility>
+
 namespace sparkle
 {
 class MaterialRenderProxy;
@@ -18,9 +20,14 @@ public:
 
     virtual ~Material();
 
+    // main thread. a render proxy from a copy of the material, which the caller hands to the render thread
     [[nodiscard]] std::unique_ptr<MaterialRenderProxy> CreateRenderProxy();
 
-    void DestroyRenderProxy();
+    // main thread. gives up the render proxy, which the caller removes on the render thread
+    [[nodiscard]] MaterialRenderProxy *ReleaseRenderProxy()
+    {
+        return std::exchange(render_proxy_, nullptr);
+    }
 
     [[nodiscard]] Type GetType() const
     {
@@ -33,6 +40,8 @@ public:
         return raw_material_;
     }
 
+    // the render proxy the render thread holds, or will once the render commands queued so far ran. the main thread
+    // passes it to render commands and never dereferences it
     [[nodiscard]] MaterialRenderProxy *GetRenderProxy()
     {
         return render_proxy_;

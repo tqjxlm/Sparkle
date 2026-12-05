@@ -44,6 +44,8 @@ private:
     void SetupPixelShader(const RHIResourceRef<RHIPipelineState> &pso) const;
     void BindShaderResources(const RHIResourceRef<RHIPipelineState> &pso, MeshRenderProxy *mesh_proxy) const;
 
+    void BindView(RHIPipelineState &pso, RHIBuffer *view_buffer) const override;
+
     RHIAttachmentSignature signature_;
 };
 } // namespace sparkle

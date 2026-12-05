@@ -21,13 +21,4 @@ std::unique_ptr<MaterialRenderProxy> Material::CreateRenderProxy()
     render_proxy_ = proxy.get();
     return proxy;
 }
-
-void Material::DestroyRenderProxy()
-{
-    if (render_proxy_)
-    {
-        render_proxy_->Destroy();
-        render_proxy_ = nullptr;
-    }
-}
 } // namespace sparkle

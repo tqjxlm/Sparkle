@@ -412,12 +412,36 @@
     {
         "name": "render_thread_stop",
         "test_case": "render_thread_stop",
-        "description": "A sphere switches material in the last frame while the render thread still runs the frame before, so the task that removes the previous material from the render thread is queued when the render thread stops. The render thread must run it before it exits: the material, whose last reference that task holds, checks at its destruction that its render proxy was released, and the evaluator requires that check in the log after the verdict.",
+        "description": "A sphere switches material in the last frame while the render thread still runs the frame before, so the task that removes the previous material from the render thread is queued when the render thread stops. The render thread must run it before it exits: a check queued after it verifies that the render thread no longer holds the previous material's render proxy, and the evaluator requires that check in the log after the verdict.",
         "app_args": ["--pipeline", "forward"],
         "evaluator": {
             "script": "tests/application/shutdown_expectations_test.py",
             "args": ["--framework", "{framework}", "--case", "{name}"]
         }
+    },
+    {
+        "name": "parent_move",
+        "test_case": "parent_move",
+        "description": "A sphere on a child node attaches under a moved parent and an anchor node, then the anchor moves; the sphere's world bounds and its render proxy's transform must follow every ancestor.",
+        "app_args": ["--pipeline", "forward"]
+    },
+    {
+        "name": "scene_roles",
+        "test_case": "scene_roles",
+        "description": "A second camera, directional light and sky attach to the loaded scene, then the ones taking effect leave it, then every camera does and one attaches again; the scene and the render thread must agree on the camera, light and sky that take effect, falling back to the ones left, and a frame must render through the restored camera.",
+        "app_args": ["--pipeline", "forward"]
+    },
+    {
+        "name": "node_reattach",
+        "test_case": "node_reattach",
+        "description": "A sphere attaches under one node, detaches, attaches again under another node, then detaches and is destroyed; the scene must register the sphere and its material, and the render thread hold their render proxies at the sphere's parent, exactly while it is attached.",
+        "app_args": ["--pipeline", "forward"]
+    },
+    {
+        "name": "scene_removal_no_flush",
+        "test_case": "scene_removal_no_flush",
+        "description": "Many spheres are removed from the scene one by one and a second scene is cleaned up, all in one frame; a render task queued before the removals must not have run once they are done, so the main thread never waits for the render thread, and the render thread must then hold none of the removed spheres.",
+        "app_args": ["--pipeline", "forward"]
     },
     {
         "name": "dynamic_buffer_reuse",
