@@ -177,7 +177,8 @@ private:
     RHIResourceRef<RHIImage> CreateAndRegisterTexture(RHIContext *rhi, const std::shared_ptr<const Image2D> &image,
                                                       uint32_t &out_id, const std::string &name);
 
-    const MaterialResource &raw_material_;
+    // a copy, so the render thread never reads the material
+    const MaterialResource raw_material_;
 
     RHIResourceRef<RHIImage> base_color_texture_;
     RHIResourceRef<RHIImage> normal_texture_;

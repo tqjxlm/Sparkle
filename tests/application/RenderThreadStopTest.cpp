@@ -2,45 +2,25 @@
 
 #include "application/AppFramework.h"
 #include "core/task/TaskManager.h"
+#include "renderer/proxy/MaterialRenderProxy.h"
+#include "renderer/proxy/SceneRenderProxy.h"
 #include "scene/Scene.h"
 #include "scene/SceneNode.h"
 #include "scene/component/primitive/SpherePrimitive.h"
 #include "scene/material/LambertianMaterial.h"
 #include "scene/material/MaterialManager.h"
 
+#include <algorithm>
 #include <chrono>
-#include <functional>
 #include <memory>
 #include <thread>
-#include <utility>
 
 namespace sparkle
 {
-namespace
-{
-// a material that reports at its destruction whether the render thread released its render proxy before
-class ProbeMaterial : public LambertianMaterial
-{
-public:
-    explicit ProbeMaterial(std::function<void(bool)> on_destroy)
-        : LambertianMaterial(MaterialResource{.name = "ProbeMaterial"}), on_destroy_(std::move(on_destroy))
-    {
-    }
-
-    ~ProbeMaterial() override
-    {
-        on_destroy_(GetRenderProxy() == nullptr);
-    }
-
-private:
-    std::function<void(bool)> on_destroy_;
-};
-} // namespace
-
 // switches a sphere to another material in the last frame while the render thread is still busy with the frame before,
 // so the task that removes the previous material from the render thread is still queued when the render thread stops.
-// that task holds the last reference to the material, which checks at its destruction, after the verdict, that the
-// render thread released its render proxy first. the evaluator reads the check from the log.
+// a check queued after it verifies, after the verdict, that the render thread ran it before it exited. the evaluator
+// reads the check from the log.
 class RenderThreadStopTest : public TestCase
 {
     // long enough for the main thread to queue the last frame and stop the render thread while it stalls
@@ -63,16 +43,12 @@ public:
             return Result::Pending;
 
         case Phase::Stall:
-            Expect(material_->GetRenderProxy() != nullptr,
-                   "the render thread created the render proxy of the material");
             TaskManager::RunInRenderThread([] { std::this_thread::sleep_for(RenderThreadStall); });
             phase_ = Phase::Remove;
             return Result::Pending;
 
         case Phase::Remove:
-            // the sphere holds the only reference to the material, which passes to the task that removes it from the
-            // render thread
-            sphere_->SetMaterial(MaterialManager::Instance().GetDefaultMaterial());
+            Remove(app.GetScene());
             return HasFailed() ? Result::Fail : Result::Pass;
 
         default:
@@ -95,13 +71,10 @@ private:
 
     void Attach(Scene *scene)
     {
-        auto material = std::make_shared<ProbeMaterial>([this](bool released) {
-            Expect(released, "the render thread released the render proxy of the material before it was destroyed");
-        });
-        material_ = material.get();
+        material_ = MaterialManager::Instance().CreateMaterial<LambertianMaterial>({.name = "RenderThreadStop"});
 
         auto sphere = std::make_shared<SpherePrimitive>();
-        sphere->SetMaterial(material);
+        sphere->SetMaterial(material_);
         sphere_ = sphere.get();
 
         auto node = std::make_shared<SceneNode>(scene, "RenderThreadStopSphere");
@@ -109,13 +82,28 @@ private:
         scene->GetRootNode()->AddChild(node);
     }
 
+    void Remove(Scene *scene)
+    {
+        const auto *material_proxy = material_->GetRenderProxy();
+        Expect(material_proxy != nullptr, "the material has a render proxy while the sphere uses it");
+
+        sphere_->SetMaterial(MaterialManager::Instance().GetDefaultMaterial());
+
+        TaskManager::RunInRenderThread([this, scene_proxy = scene->GetRenderProxy(), material_proxy]() {
+            Expect(std::ranges::none_of(scene_proxy->GetMaterialProxies(),
+                                        [material_proxy](const auto &proxy) { return proxy.get() == material_proxy; }),
+                   "the render thread removed the render proxy of the previous material before it exited");
+        });
+    }
+
     Phase phase_ = Phase::Attach;
 
     std::shared_ptr<TaskFuture<>> render_barrier_;
 
-    // owned by the scene, the material through the sphere
+    std::shared_ptr<Material> material_;
+
+    // owned by the scene
     SpherePrimitive *sphere_ = nullptr;
-    Material *material_ = nullptr;
 };
 
 static TestCaseRegistrar<RenderThreadStopTest> render_thread_stop_test_registrar("render_thread_stop");

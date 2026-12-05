@@ -43,7 +43,7 @@ private:
     RenderProxyCount &count_;
 };
 
-// a renderable component that counts the render proxies the render thread creates for it and destroys
+// a renderable component that counts the render proxies it creates and the render thread destroys
 class RenderProbe : public LightSourceComponent
 {
 public:
@@ -166,8 +166,7 @@ private:
 
         load_ = SceneManager::LoadScene(scene, scene_path, app_config.default_skybox, default_lighting);
 
-        Expect(probe_proxies_.created.load() == 1,
-               "the render commands queued for a replaced component run before it is destroyed");
+        Expect(probe_proxies_.created.load() == 1, "a component creates its render proxy as it attaches");
     }
 
     void VerifyReplacement(Scene *scene)
@@ -208,15 +207,14 @@ private:
         own_scene_->GetRootNode()->AddChild(sphere_node);
     }
 
-    // the command that removes a material from its scene render proxy is the one that clears the material's proxy
     void DestroyOwnScene()
     {
-        Expect(own_material_->GetRenderProxy() != nullptr, "the render thread knows the material of the built scene");
+        Expect(own_material_->GetRenderProxy() != nullptr, "the material of the built scene has a render proxy");
 
         own_scene_.reset();
 
         Expect(own_material_->GetRenderProxy() == nullptr,
-               "the removal commands of a destroyed scene run before its render proxy is destroyed");
+               "a destroyed scene releases the render proxy of its material");
     }
 
     template <typename Task> void RunOnRenderThread(Task &&task)

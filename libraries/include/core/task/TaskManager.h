@@ -95,8 +95,8 @@ public:
 
     static std::shared_ptr<TaskFuture<>> OnAll(const std::vector<std::shared_ptr<TaskFuture<>>> &tasks);
 
-    // Blocks the main thread until the render thread has run every task queued so far. Render tasks capture raw
-    // pointers to main thread objects, so the main thread calls this before it destroys one.
+    // Blocks the main thread until the render thread has run every task queued so far. The main thread calls this
+    // before it destroys an object that queued render tasks capture, such as a scene render proxy.
     static void FlushRenderThread();
 
 private:

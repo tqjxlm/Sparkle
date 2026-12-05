@@ -1,13 +1,13 @@
 # CI
 
-Every push and pull request runs the GitHub Actions pipeline [.github/workflows/ci.yml](../.github/workflows/ci.yml) ([runs](https://github.com/tqjxlm/Sparkle/actions)); pull requests must pass it to merge. Its gates are formatting, clang-tidy, the build matrix, cooking and packaging, and the test suite. Pushing a version tag runs the same pipeline and assembles a GitHub release from the shipped packages (the `github-release` job). Performance testing is not automated.
+Every pull request to `main` and every push to `main` runs the GitHub Actions pipeline [.github/workflows/ci.yml](../.github/workflows/ci.yml) ([runs](https://github.com/tqjxlm/Sparkle/actions)); pull requests must pass it to merge. Its gates are formatting, clang-tidy, the build matrix, cooking and packaging, and the test suite. Pushing a version tag runs the same pipeline and assembles a GitHub release from the shipped packages (the `github-release` job). Performance testing is not automated.
 
 The same checks run locally as the [validation gates](CONTRIBUTING.md#validation-gates).
 
 ## Pipeline
 
-* **format**: every push and pull request, whatever changed. Also fails when ci.yml is stale.
-* **clang-tidy**: every push and pull request that touches code, over every first-party source in the glfw compile database, so platform-exclusive code such as Metal is not covered.
+* **format**: every run, whatever changed. Also fails when ci.yml is stale.
+* **clang-tidy**: every run that touches code, over every first-party source in the glfw compile database, so platform-exclusive code such as Metal is not covered.
 * **build**: every product (framework × config) in parallel; no build waits for anything. Debug cells are compile gates only and ship nothing, and a product whose Debug gate another cell covers builds Release only (`build_types` in `PRODUCTS`, [dev/ci_matrix.py](../dev/ci_matrix.py)). [ccache](https://ccache.dev) caches objects per os, framework and config (.github/actions/setup-environment); each job's `Compiler cache stats` step reports its own hit rate. Every run restores the newest entry `main` saved, and only `main` saves: a pull request's entries could serve only that pull request, yet they count against the repository's 10 GB cache quota and evict `main`'s, which leaves the next `main` run fully cold. A config listed in a product's `uncached` builds without a compiler cache: the android Debug gate holds one of the largest entries while no job waits on it.
 * **cook**: two nodes split by texture family, because only the fp16 masters need a GPU. The macos node cooks the masters on the runner's Metal GPU plus the ASTC targets and publishes the artifact pool; the ubuntu node seeds its storage from that pool, so it only encodes the BC targets. Each target's content image is its own `cooked-image-<target>` artifact (see [Cooking.md](Cooking.md#content-images-and-packaging)).
 * **release**: every released product swaps in its own target's content image and is re-signed where the rewrite breaks the signature (apk: zipalign and apksigner with the debug key; ios: codesign; macos: sign and notarize). Each release node waits only on its own build and its family's cook.

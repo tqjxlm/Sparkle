@@ -33,8 +33,6 @@ public:
     // dispatch time, so swapping the main camera needs no rebinding.
     [[nodiscard]] static std::vector<std::unique_ptr<EventSubscription>> BindSceneInput(Scene &scene);
 
-    void UpdateRenderData();
-
 #pragma region Attributes
 
     [[nodiscard]] auto GetAttribute() const
@@ -51,6 +49,8 @@ public:
 #pragma region Component interfaces
 
     void OnAttach() override;
+
+    void OnDetach() override;
 
 #pragma endregion
 
@@ -83,7 +83,15 @@ protected:
 
     std::unique_ptr<RenderProxy> CreateRenderProxy() override;
 
+    void CollectAttributeUpdates(RenderProxy *proxy, bool transform_changed,
+                                 std::vector<std::function<void()>> &updates) override;
+
 private:
+    void MarkAttributeDirty();
+
     Attribute attribute_;
+
+    // the render proxy has not got attribute_ yet
+    uint32_t attribute_dirty_ : 1 = 0;
 };
 } // namespace sparkle

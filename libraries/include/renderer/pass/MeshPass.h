@@ -39,6 +39,11 @@ public:
 protected:
     void DrawPrimitives(RGRasterContext &context) const;
 
+    // binds the main camera's view buffer to a pipeline state of the pass, if the pass reads it
+    virtual void BindView([[maybe_unused]] RHIPipelineState &pso, [[maybe_unused]] RHIBuffer *view_buffer) const
+    {
+    }
+
     SceneRenderProxy *scene_proxy_;
 
     std::vector<RHIResourceRef<RHIPipelineState>> pipeline_states_;

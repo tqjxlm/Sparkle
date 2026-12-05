@@ -9,11 +9,18 @@ class SpherePrimitive : public MeshPrimitive
 public:
     explicit SpherePrimitive();
 
-    void OnTransformChange() override;
+protected:
+    std::unique_ptr<PrimitiveRenderProxy> CreatePrimitiveRenderProxy() override;
 
-    std::unique_ptr<RenderProxy> CreateRenderProxy() override;
+    void CollectAttributeUpdates(RenderProxy *proxy, bool transform_changed,
+                                 std::vector<std::function<void()>> &updates) override;
 
 private:
-    float radius_ = 1.f;
+    // it is a sphere and we do not allow non-uniform scaling
+    // may support non-uniform scaling in the future
+    [[nodiscard]] float GetRadius() const
+    {
+        return GetLocalTransform().GetScale().maxCoeff();
+    }
 };
 } // namespace sparkle

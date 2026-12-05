@@ -93,10 +93,15 @@ void GBufferPass::BindShaderResources(const RHIResourceRef<RHIPipelineState> &ps
 {
     auto *vs_resources = pso->GetShaderResource<StandardVertexShader>();
     vs_resources->mesh().BindResource(mesh_proxy->GetUniformBuffer());
-    vs_resources->view().BindResource(scene_proxy_->GetCamera()->GetViewBuffer());
+    BindView(*pso, scene_proxy_->GetCamera()->GetViewBuffer().get());
 
     auto *ps_resources = pso->GetShaderResource<GBufferPassPixelShader>();
     ps_resources->BindResources(mesh_proxy, rhi_);
+}
+
+void GBufferPass::BindView(RHIPipelineState &pso, RHIBuffer *view_buffer) const
+{
+    pso.GetShaderResource<StandardVertexShader>()->view().BindResource(view_buffer);
 }
 
 void GBufferPass::HandleNewPrimitive(MeshRenderProxy *mesh_proxy, uint32_t primitive_id)

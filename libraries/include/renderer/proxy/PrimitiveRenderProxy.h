@@ -4,6 +4,8 @@
 
 #include "core/math/AABB.h"
 
+#include <string>
+
 namespace sparkle
 {
 class Ray;
@@ -75,6 +77,6 @@ private:
     AABB local_bound_;
     AABB world_bound_;
 
-    std::string_view name_;
+    std::string name_;
 };
 } // namespace sparkle

@@ -1,48 +1,49 @@
 #include "scene/component/light/DirectionalLight.h"
 
 #include "core/math/Transform.h"
-#include "core/task/TaskManager.h"
 #include "renderer/proxy/DirectionalLightRenderProxy.h"
-#include "renderer/proxy/SceneRenderProxy.h"
 #include "scene/Scene.h"
 
 namespace sparkle
 {
 DirectionalLight::DirectionalLight() = default;
 
-void DirectionalLight::OnTransformChange()
+Vector3 DirectionalLight::GetDirection() const
 {
-    LightSourceComponent::OnTransformChange();
-
-    Vector3 new_direction = GetTransform().TransformDirection(Front);
-
-    TaskManager::RunInRenderThread([this, new_direction]() {
-        if (!GetRenderProxy())
-        {
-            return;
-        }
-
-        static_cast<DirectionalLightRenderProxy *>(GetRenderProxy())->UpdateMatrices(new_direction);
-    });
+    return GetTransform().TransformDirection(Front);
 }
 
 void DirectionalLight::SetColor(const Vector3 &color)
 {
-    color_ = color;
-
-    if (!is_attached_)
+    if (color == color_)
     {
         return;
     }
 
-    TaskManager::RunInRenderThread([this, color]() {
-        if (!GetRenderProxy())
-        {
-            return;
-        }
+    color_ = color;
+    color_dirty_ = true;
 
-        static_cast<DirectionalLightRenderProxy *>(GetRenderProxy())->SetColor(color);
-    });
+    MarkRenderStateDirty();
+}
+
+void DirectionalLight::CollectAttributeUpdates(RenderProxy *proxy, bool transform_changed,
+                                               std::vector<std::function<void()>> &updates)
+{
+    LightSourceComponent::CollectAttributeUpdates(proxy, transform_changed, updates);
+
+    auto *light_proxy = static_cast<DirectionalLightRenderProxy *>(proxy);
+
+    // the direction follows the transform
+    if (transform_changed)
+    {
+        updates.emplace_back([light_proxy, direction = GetDirection()]() { light_proxy->UpdateMatrices(direction); });
+    }
+
+    if (color_dirty_)
+    {
+        color_dirty_ = false;
+        updates.emplace_back([light_proxy, color = color_]() { light_proxy->SetColor(color); });
+    }
 }
 
 std::unique_ptr<RenderProxy> DirectionalLight::CreateRenderProxy()
@@ -50,17 +51,9 @@ std::unique_ptr<RenderProxy> DirectionalLight::CreateRenderProxy()
     auto proxy = std::make_unique<DirectionalLightRenderProxy>();
 
     proxy->SetColor(color_);
+    color_dirty_ = false;
 
-    proxy->UpdateMatrices(GetTransform().TransformDirection(Front));
-
-    if (node_->GetScene()->GetDirectionalLight() == this)
-    {
-        node_->GetScene()->GetRenderProxy()->SetDirectionalLight(proxy.get());
-    }
-    else
-    {
-        Log(Warn, "multiple directional lights detected, only the first one will take effect");
-    }
+    proxy->UpdateMatrices(GetDirection());
 
     return proxy;
 }
@@ -69,8 +62,13 @@ void DirectionalLight::OnAttach()
 {
     LightSourceComponent::OnAttach();
 
-    ASSERT(!node_->GetScene()->GetDirectionalLight());
+    node_->GetScene()->AddDirectionalLight(this);
+}
 
-    node_->GetScene()->SetDirectionalLight(this);
+void DirectionalLight::OnDetach()
+{
+    node_->GetScene()->RemoveDirectionalLight(this);
+
+    LightSourceComponent::OnDetach();
 }
 } // namespace sparkle
