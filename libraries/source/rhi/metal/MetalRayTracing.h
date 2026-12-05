@@ -5,6 +5,8 @@
 #include "MetalRHIInternal.h"
 #include "rhi/RHIRayTracing.h"
 
+#include <unordered_map>
+
 namespace sparkle
 {
 class MetalBLAS : public RHIBLAS
@@ -51,7 +53,9 @@ private:
     RHIResourceRef<RHIBuffer> blas_descriptor_buffer_;
     MTLInstanceAccelerationStructureDescriptor *tlas_descriptor_;
     id<MTLAccelerationStructure> tlas_;
+    // the distinct BLAS of the instances, at their blas_indices_
     NSMutableArray *blas_array_;
+    std::unordered_map<const MetalBLAS *, uint32_t> blas_indices_;
     id<MTLBuffer> scratch_buffer_;
     std::vector<uint32_t> primitive_to_instance_;
 };

@@ -28,6 +28,16 @@ float3 TransformDirection(float3 v, float3x3 m)
     return normalize(mul(m, v));
 }
 
+// a tangent takes the inverse transpose of the matrix normals take, which is that matrix's cofactor matrix over its
+// determinant. the cofactor rows are cross products of the matrix rows.
+float3 TransformTangent(float3 v, float3x3 normal_matrix)
+{
+    float3x3 cofactor = float3x3(cross(normal_matrix[1], normal_matrix[2]), cross(normal_matrix[2], normal_matrix[0]),
+                                 cross(normal_matrix[0], normal_matrix[1]));
+    float3 tangent = normalize(mul(cofactor, v));
+    return dot(normal_matrix[0], cofactor[0]) < 0 ? -tangent : tangent;
+}
+
 float4 LinearToSRGB(float4 linearRGB)
 {
     bool3 cutoff = linearRGB.rgb < (float3)0.0031308;

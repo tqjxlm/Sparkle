@@ -18,6 +18,7 @@ The cpu pipeline ([CPURenderer](../libraries/source/renderer/renderer/CPURendere
 * **Lights**: the sky map and emissive surfaces. Sky radiance is clamped to `CameraRenderProxy::OutputLimit` when sampled and when building the sky sampling table, so the per-sample firefly clamp does not clip HDR sky peaks only on BSDF-only paths. Emitters are two-sided and terminate a path. The directional light is not rendered by either path tracer: it is a delta light, which BSDF sampling can never reach.
 * **BSDF**: the metallic-roughness model that raster lighting evaluates (`CalculateDirectLightingSplit`): a GGX specular lobe with height-correlated Smith masking and Schlick fresnel on `F0 = lerp(0.04, base_color, metallic)`, plus a lambertian lobe `(1 - F) * (1 - metallic) * base_color / pi`. Roughness is clamped to 0.08 (GGX alpha 0.0064), below which the distribution's peak overflows fp32. Dielectrics (`eta > 0`) are perfect, with delta reflection and refraction.
 * **Path length**: `bounce` is the number of path segments: a path that reaches a light after `bounce` segments counts, a longer one does not.
+* **Instance transforms**: a hit's normal, normal maps included, transforms with the inverse transpose of its instance matrix and its tangent with the matrix, so both stay valid under non-uniform scale.
 
 The BSDF can be evaluated for any direction pair (`EvaluatePbrBsdf` / `PbrBxDF`). Sampling picks the specular lobe with a probability from the fresnel luminance at the view angle, samples it from the visible normal distribution or the diffuse lobe from a cosine-weighted hemisphere, and weights the direction by both lobes over their mixed pdf. A specular direction below the surface ends the path.
 
@@ -32,3 +33,5 @@ The BSDF can be evaluated for any direction pair (`EvaluatePbrBsdf` / `PbrBxDF`)
 ## Validation
 
 `gpu_nee_parity` renders the converged gpu path tracer without and with next event estimation after turning one mesh into an emitter, and requires both to carry the same energy (see [tests/rendering/nee_parity_test.py](../tests/rendering/nee_parity_test.py)). Any mismatch between `EvaluatePbrBsdf` and `SamplePbrBsdf`, or between a light's sampling and its pdf, shows up there as an energy shift.
+
+`cpu_intersection_transform` intersects a rotated, non-uniformly scaled triangle through the cpu BVH and checks the hit's world normal and tangent.

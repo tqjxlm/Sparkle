@@ -305,6 +305,30 @@
         }
     },
     {
+        "name": "mesh_sharing",
+        "test_case": "mesh_sharing",
+        "description": "Attaches primitives that share one mesh on the forward pipeline and asserts on the render thread that their render proxies share one mesh render resource, which outlives all but the last of them and is released with the last.",
+        "app_args": ["--pipeline", "forward"],
+        "scene_args": ["--scene", "{scene}"]
+    },
+    {
+        "name": "gpu_mesh_sharing",
+        "test_case": "mesh_sharing",
+        "description": "mesh_sharing on the gpu pipeline, where the shared mesh render resource also holds the one BLAS that every TLAS instance of the mesh references; the evaluator requires that the gpu pipeline ran.",
+        "app_args": ["--pipeline", "gpu", "--max_spp", "4"],
+        "scene_args": ["--scene", "{scene}"],
+        "evaluator": {
+            "script": "tests/rendering/effective_pipeline_test.py",
+            "args": ["--framework", "{framework}", "--pipeline", "Gpu"]
+        }
+    },
+    {
+        "name": "cpu_intersection_transform",
+        "test_case": "intersection_transform",
+        "description": "Attaches a triangle under a rotation and a non-uniform scale on the cpu pipeline and asserts on the render thread that a ray through the cpu BVH returns the world normal transformed by the inverse transpose and the world tangent transformed by the instance matrix.",
+        "app_args": ["--max_spp", "1", "--width", "320", "--height", "180"]
+    },
+    {
         "name": "usd_round_trip",
         "test_case": "usd_round_trip",
         "description": "Render, export to USD, reload and re-render; the evaluator FLIP-compares the two screenshots.",

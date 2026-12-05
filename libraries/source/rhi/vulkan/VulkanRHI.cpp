@@ -384,12 +384,11 @@ RHIResourceRef<RHIImageView> VulkanRHI::CreateImageView(RHIImage *image, const R
     return CreateResource<VulkanImageView>(attribute, image);
 }
 
-RHIResourceRef<RHIBLAS> VulkanRHI::CreateBLAS(const TransformMatrix &transform,
-                                              const RHIResourceRef<RHIBuffer> &vertex_buffer,
+RHIResourceRef<RHIBLAS> VulkanRHI::CreateBLAS(const RHIResourceRef<RHIBuffer> &vertex_buffer,
                                               const RHIResourceRef<RHIBuffer> &index_buffer, uint32_t num_primitive,
                                               uint32_t num_vertex, const std::string &name)
 {
-    return CreateResource<VulkanBLAS>(transform, vertex_buffer, index_buffer, num_primitive, num_vertex, name);
+    return CreateResource<VulkanBLAS>(vertex_buffer, index_buffer, num_primitive, num_vertex, name);
 }
 
 RHIResourceRef<RHITLAS> VulkanRHI::CreateTLAS(const std::string &name)
