@@ -45,6 +45,7 @@ public:
         return center_;
     }
 
+    // the orbit around the point the camera focuses on, from its world pose
     void SetupFromTransform();
 
     void OnAttach() override

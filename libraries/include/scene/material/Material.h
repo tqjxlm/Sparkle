@@ -2,9 +2,12 @@
 
 #include "io/Material.h"
 
+#include <vector>
+
 namespace sparkle
 {
 class MaterialRenderProxy;
+class Scene;
 
 class Material
 {
@@ -18,9 +21,18 @@ public:
 
     virtual ~Material();
 
+    // main thread. a render proxy from a copy of the material, which the caller hands to the render thread
     [[nodiscard]] std::unique_ptr<MaterialRenderProxy> CreateRenderProxy();
 
-    void DestroyRenderProxy();
+    // main thread. each scene that uses the material holds a render proxy of its own and gets the parameter changes
+    void AddScene(Scene *scene);
+
+    void RemoveScene(Scene *scene);
+
+    [[nodiscard]] bool IsInAnyScene() const
+    {
+        return !scenes_.empty();
+    }
 
     [[nodiscard]] Type GetType() const
     {
@@ -33,10 +45,22 @@ public:
         return raw_material_;
     }
 
-    [[nodiscard]] MaterialRenderProxy *GetRenderProxy()
-    {
-        return render_proxy_;
-    }
+#pragma region Parameters
+
+    // main thread. a parameter change reaches the render proxies with the next batch of render updates of the scenes
+    // that use the material. textures and the type never change
+
+    void SetBaseColor(const Vector3 &base_color);
+
+    void SetEmissiveColor(const Vector3 &emissive_color);
+
+    void SetMetallic(float metallic);
+
+    void SetRoughness(float roughness);
+
+    void SetEta(float eta);
+
+#pragma endregion
 
 protected:
     virtual std::unique_ptr<MaterialRenderProxy> CreateRenderProxyInternal() = 0;
@@ -48,6 +72,8 @@ protected:
     Type type_ = Num;
 
 private:
-    MaterialRenderProxy *render_proxy_ = nullptr;
+    void MarkParametersDirty();
+
+    std::vector<Scene *> scenes_;
 };
 } // namespace sparkle

@@ -1,6 +1,7 @@
 #include "renderer/pass/MeshPass.h"
 
 #include "renderer/graph/RenderGraph.h"
+#include "renderer/proxy/CameraRenderProxy.h"
 #include "renderer/proxy/MeshRenderProxy.h"
 #include "renderer/proxy/SceneRenderProxy.h"
 #include "rhi/RHI.h"
@@ -53,6 +54,20 @@ void MeshPass::UpdateFrameData(const RenderConfig &, SceneRenderProxy *scene)
         }
 
         initialized_ = true;
+    }
+
+    // a pipeline state binds a raw view buffer, and the main camera, with its view buffer, can change. binding the same
+    // buffer again changes nothing
+    if (const auto *camera = scene->GetCamera())
+    {
+        const auto view_buffer = camera->GetViewBuffer();
+        for (const auto &pso : pipeline_states_)
+        {
+            if (pso)
+            {
+                BindView(*pso, view_buffer.get());
+            }
+        }
     }
 }
 

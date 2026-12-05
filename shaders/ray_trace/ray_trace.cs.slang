@@ -345,7 +345,7 @@ MaterialParameters GetMaterial(inout Intersection intersection)
     }
 
     intersection.normal = TransformDirection(surface_normal, (float3x3)intersection.inv_transform);
-    intersection.tangent.xyz = TransformDirection(tangent.xyz, (float3x3)intersection.inv_transform);
+    intersection.tangent.xyz = TransformTangent(tangent.xyz, (float3x3)intersection.inv_transform);
 
     float4 metallic_roughness_sampled =
         (mat_param.metallic_roughness_texture >= 0)

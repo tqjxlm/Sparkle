@@ -12,7 +12,7 @@ MeshPrimitive::MeshPrimitive(std::shared_ptr<Mesh> mesh)
 
 MeshPrimitive::~MeshPrimitive() = default;
 
-std::unique_ptr<RenderProxy> MeshPrimitive::CreateRenderProxy()
+std::unique_ptr<PrimitiveRenderProxy> MeshPrimitive::CreatePrimitiveRenderProxy()
 {
     return std::make_unique<MeshRenderProxy>(raw_mesh_, node_->GetName(), local_bound_);
 }

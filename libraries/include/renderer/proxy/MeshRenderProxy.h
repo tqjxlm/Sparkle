@@ -2,13 +2,13 @@
 
 #include "renderer/proxy/PrimitiveRenderProxy.h"
 
+#include "renderer/resource/MeshRenderResource.h"
 #include "rhi/RHIPIpelineState.h"
 #include "rhi/RHIRayTracing.h"
 
 namespace sparkle
 {
 struct Mesh;
-class BLAS;
 
 class MeshRenderProxy : public PrimitiveRenderProxy
 {
@@ -40,19 +40,25 @@ public:
         return *raw_mesh_;
     }
 
+    // the resources this proxy shares with every proxy of its mesh, null until InitRenderResources
+    [[nodiscard]] const std::shared_ptr<MeshRenderResource> &GetMeshRenderResource() const
+    {
+        return mesh_resource_;
+    }
+
     [[nodiscard]] const RHIResourceRef<RHIBuffer> &GetVertexBuffer() const
     {
-        return vertex_buffer_;
+        return mesh_resource_->GetVertexBuffer();
     }
 
     [[nodiscard]] const RHIResourceRef<RHIBuffer> &GetIndexBuffer() const
     {
-        return index_buffer_;
+        return mesh_resource_->GetIndexBuffer();
     }
 
     [[nodiscard]] const RHIResourceRef<RHIBuffer> &GetVertexAttribBuffer() const
     {
-        return vertex_attrib_buffer_;
+        return mesh_resource_->GetVertexAttribBuffer();
     }
 
     [[nodiscard]] const RHIResourceRef<RHIBuffer> &GetUniformBuffer() const
@@ -62,12 +68,8 @@ public:
 
     [[nodiscard]] const RHIResourceRef<RHIBLAS> &GetAccelerationStructure() const
     {
-        return blas_;
+        return mesh_resource_->GetAccelerationStructure();
     }
-
-    [[nodiscard]] uint32_t GetNumFaces() const;
-
-    [[nodiscard]] uint32_t GetNumVertices() const;
 
     [[nodiscard]] const DrawArgs &GetDrawArgs() const
     {
@@ -96,13 +98,8 @@ private:
 
     DrawArgs draw_args_;
 
-    RHIResourceRef<RHIBuffer> vertex_buffer_;
-    RHIResourceRef<RHIBuffer> index_buffer_;
-    RHIResourceRef<RHIBuffer> vertex_attrib_buffer_;
+    std::shared_ptr<MeshRenderResource> mesh_resource_;
+
     RHIResourceRef<RHIBuffer> ubo_;
-
-    RHIResourceRef<RHIBLAS> blas_;
-
-    std::unique_ptr<BLAS> accleration_structure_;
 };
 } // namespace sparkle

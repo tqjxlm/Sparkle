@@ -1,32 +1,16 @@
 #include "scene/component/primitive/PrimitiveComponent.h"
 
-#include "core/task/TaskManager.h"
 #include "renderer/proxy/PrimitiveRenderProxy.h"
 #include "scene/Scene.h"
 #include "scene/material/Material.h"
 
 namespace sparkle
 {
-PrimitiveComponent::PrimitiveComponent(const Vector3 &center, const Vector3 &size)
-    : local_bound_(center, size), world_bound_(local_bound_)
+PrimitiveComponent::PrimitiveComponent(const Vector3 &center, const Vector3 &size) : local_bound_(center, size)
 {
 }
 
-PrimitiveComponent::~PrimitiveComponent()
-{
-    if (!is_attached_)
-    {
-        return;
-    }
-
-    auto *scene = node_->GetScene();
-
-    if (material_)
-    {
-        scene->UnregisterMaterial(material_);
-    }
-    scene->UnregisterPrimitive(this);
-}
+PrimitiveComponent::~PrimitiveComponent() = default;
 
 void PrimitiveComponent::Tick()
 {
@@ -46,15 +30,22 @@ void PrimitiveComponent::OnAttach()
     {
         scene->RegisterMaterial(material_.get());
 
-        TaskManager::RunInRenderThread([this]() { RecreateRenderProxy(); });
+        RecreateRenderProxy();
     }
 }
 
-void PrimitiveComponent::OnTransformChange()
+void PrimitiveComponent::OnDetach()
 {
-    RenderableComponent::OnTransformChange();
+    RenderableComponent::OnDetach();
 
-    world_bound_ = local_bound_.TransformTo(GetTransform());
+    auto *scene = node_->GetScene();
+
+    if (material_)
+    {
+        scene->UnregisterMaterial(material_.get());
+    }
+
+    scene->UnregisterPrimitive(this);
 }
 
 void PrimitiveComponent::SetMaterial(const std::shared_ptr<Material> &material)
@@ -64,27 +55,39 @@ void PrimitiveComponent::SetMaterial(const std::shared_ptr<Material> &material)
         return;
     }
 
+    // a component that is not attached to a scene has no rendering resources to refresh
     if (!is_attached_)
     {
         material_ = material;
-
-        // a component that is not attached to a scene has no rendering resources to refresh
         return;
     }
 
     auto *scene = node_->GetScene();
-    scene->UnregisterMaterial(material_);
-    scene->RegisterMaterial(material.get());
+
+    if (material_)
+    {
+        scene->UnregisterMaterial(material_.get());
+    }
 
     material_ = material;
 
-    TaskManager::RunInRenderThread([this]() { RecreateRenderProxy(); });
+    if (material_)
+    {
+        scene->RegisterMaterial(material_.get());
+        RecreateRenderProxy();
+    }
+    else
+    {
+        DestroyRenderProxy();
+    }
 }
 
-void PrimitiveComponent::RecreateRenderProxy()
+std::unique_ptr<RenderProxy> PrimitiveComponent::CreateRenderProxy()
 {
-    RenderableComponent::RecreateRenderProxy();
+    auto proxy = CreatePrimitiveRenderProxy();
 
-    GetRenderProxy()->As<PrimitiveRenderProxy>()->SetMaterialRenderProxy(material_->GetRenderProxy());
+    proxy->SetMaterialRenderProxy(node_->GetScene()->GetMaterialRenderProxy(material_.get()));
+
+    return proxy;
 }
 } // namespace sparkle

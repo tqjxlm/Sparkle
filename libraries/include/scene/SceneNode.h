@@ -42,6 +42,11 @@ public:
 
     void RemoveChild(SceneNode *child);
 
+    [[nodiscard]] SceneNode *GetParent() const
+    {
+        return parent_;
+    }
+
     [[nodiscard]] const std::vector<std::shared_ptr<SceneNode>> &GetChildren() const
     {
         return children_;
@@ -83,26 +88,16 @@ public:
         MarkTransformDirty();
     }
 
-    const Transform &GetTransform()
-    {
-        if (transform_dirty_)
-        {
-            UpdateDirtyTransform();
-        }
-        return world_transform_;
-    }
+    // the world transform, computed from the ancestors' on demand
+    [[nodiscard]] const Transform &GetTransform() const;
 
     [[nodiscard]] const Transform &GetLocalTransform() const
     {
         return local_transform_;
     }
 
-    [[nodiscard]] bool IsTransformDirty() const
-    {
-        return transform_dirty_;
-    }
-
-    void UpdateDirtyTransform();
+    // tells the components of every node whose world transform changed since the last call, parents before children
+    void PropagateTransformChange();
 
     void Traverse(const std::function<void(SceneNode *)> &func)
     {
@@ -143,11 +138,15 @@ public:
 private:
     void MarkTransformDirty();
 
+    void MarkSubtreeTransformDirty();
+
     void OnAttachToScene();
+
+    void OnDetachFromScene();
 
     Transform local_transform_;
 
-    Transform world_transform_;
+    mutable Transform world_transform_;
 
     Scene *scene_ = nullptr;
 
@@ -162,7 +161,15 @@ private:
     // index of this node in its parent's children
     uint32_t sibling_index_ = UINT_MAX;
 
-    uint32_t transform_dirty_ : 1 = 1u;
+    // world_transform_ is stale. the descendants of a dirty node are dirty too
+    mutable uint32_t transform_dirty_ : 1 = 1u;
+
+    // the components have not been told about a world transform change. the descendants of a changed node are changed
+    // too
+    uint32_t transform_changed_ : 1 = 1u;
+
+    // a descendant may be changed
+    uint32_t descendant_changed_ : 1 = 0u;
 
     bool is_scene_root_;
 };

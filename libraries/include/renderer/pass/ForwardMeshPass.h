@@ -32,6 +32,8 @@ private:
     void SetupPixelShader(const RHIResourceRef<RHIPipelineState> &pso) const;
     void BindPassResources(const RHIResourceRef<RHIPipelineState> &pso) const;
 
+    void BindView(RHIPipelineState &pso, RHIBuffer *view_buffer) const override;
+
     RHIAttachmentSignature signature_;
 
     RHIResourceRef<RHIBuffer> uniform_buffer_;

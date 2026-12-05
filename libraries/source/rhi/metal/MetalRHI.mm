@@ -265,12 +265,11 @@ RHIResourceRef<RHIImageView> MetalRHI::CreateImageView(RHIImage *image, const RH
     return CreateResource<MetalImageView>(attribute, image);
 }
 
-RHIResourceRef<RHIBLAS> MetalRHI::CreateBLAS(const TransformMatrix &transform,
-                                             const RHIResourceRef<RHIBuffer> &vertex_buffer,
+RHIResourceRef<RHIBLAS> MetalRHI::CreateBLAS(const RHIResourceRef<RHIBuffer> &vertex_buffer,
                                              const RHIResourceRef<RHIBuffer> &index_buffer, uint32_t num_primitive,
                                              uint32_t num_vertex, const std::string &name)
 {
-    return CreateResource<MetalBLAS>(transform, vertex_buffer, index_buffer, num_primitive, num_vertex, name);
+    return CreateResource<MetalBLAS>(vertex_buffer, index_buffer, num_primitive, num_vertex, name);
 }
 
 RHIResourceRef<RHITLAS> MetalRHI::CreateTLAS(const std::string &name)

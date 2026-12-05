@@ -102,9 +102,10 @@ public:
         return GetMatrix().topLeftCorner<3, 3>() * direction;
     }
 
-    [[nodiscard]] Vector3 TransformDirectionTangentSpace(const Vector3 &direction) const
+    // normals take the inverse transpose, which keeps them perpendicular to the surface under non-uniform scale
+    [[nodiscard]] Vector3 TransformNormal(const Vector3 &normal) const
     {
-        return GetInverse().GetMatrix().topLeftCorner<3, 3>() * direction;
+        return GetInvTransformData().linear().transpose() * normal;
     }
 
     [[nodiscard]] Transform GetInverse() const

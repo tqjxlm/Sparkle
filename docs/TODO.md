@@ -56,6 +56,7 @@ Each item waits for its first user or for a profile that justifies it.
 
 * [ ] modularize core libraries
 * [ ] rhi thread
+* [ ] device-local mesh buffers: `RHIBuffer::Upload` records its staging copy into the frame's command buffer, while a Vulkan BLAS builds in a one-shot submit ahead of it, so mesh buffers stay host-visible until BLAS builds record into the frame
 
 ## Known Issues
 

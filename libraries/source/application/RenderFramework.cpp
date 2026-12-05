@@ -424,6 +424,23 @@ void RenderFramework::RecreateRendererIfNecessary()
         return;
     }
 
+    // a pipeline switch, which the main thread waits for, recreates the render proxies even without a camera: once a
+    // camera attaches again, the renderer is created on whichever frame finds it
+    if (renderer_)
+    {
+        PROFILE_SCOPE_LOG("RecreateRenderProxy");
+
+        rhi_->WaitForDeviceIdle();
+
+        // recreate all render proxies. this can be expensive.
+        scene_->RecreateRenderProxy();
+
+        renderer_ = nullptr;
+
+        // after WaitForDeviceIdle, it is safe to delete all deferred deletions.
+        rhi_->FlushDeferredDeletions();
+    }
+
     // the camera proxy arrives via a queued render-thread task after scene setup; a renderer
     // created before that would initialize against a camera-less scene proxy
     if (!scene_->GetRenderProxy()->GetCamera())
@@ -436,17 +453,6 @@ void RenderFramework::RecreateRendererIfNecessary()
     Log(Info, "Recreating renderer, render mode: {}", Enum2Str(render_config_.pipeline));
 
     rhi_->WaitForDeviceIdle();
-
-    if (renderer_)
-    {
-        // recreate all render proxies. this can be expensive.
-        scene_->RecreateRenderProxy();
-
-        renderer_ = nullptr;
-
-        // after WaitForDeviceIdle, it is safe to delete all deferred deletions.
-        rhi_->FlushDeferredDeletions();
-    }
 
     renderer_ = Renderer::CreateRenderer(render_config_, rhi_, scene_->GetRenderProxy(), *graph_texture_pool_);
 
@@ -488,7 +494,8 @@ bool RenderFramework::BeginFrame()
 
     RecreateRendererIfNecessary();
 
-    if (!renderer_ || !native_view_->CanRender())
+    // a scene whose last camera left renders nothing until another attaches
+    if (!renderer_ || !scene_->GetRenderProxy()->GetCamera() || !native_view_->CanRender())
     {
         return false;
     }

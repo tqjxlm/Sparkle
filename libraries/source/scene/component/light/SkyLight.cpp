@@ -13,7 +13,6 @@
 #include "io/HdrCubeTranscodeJob.h"
 #include "io/Image.h"
 #include "io/TextureCompression.h"
-#include "renderer/proxy/SceneRenderProxy.h"
 #include "renderer/proxy/SkyRenderProxy.h"
 #include "renderer/resource/IblSettings.h"
 #include "scene/Scene.h"
@@ -316,12 +315,7 @@ void SkyLight::SetSkyMap(const std::string &file_path, std::shared_ptr<const std
 
         if (is_attached_)
         {
-            TaskManager::RunInRenderThread([this]() {
-                if (GetRenderProxy() != nullptr)
-                {
-                    RecreateRenderProxy();
-                }
-            });
+            RecreateRenderProxy();
         }
         return;
     }
@@ -466,14 +460,15 @@ void SkyLight::ApplyCookedResult(CookResult result, const SkyCookFinish &finish)
 
     const bool cook_succeeded = result.IsSuccess() && applied;
 
-    TaskManager::RunInRenderThread([this]() {
-        // If the proxy does not exist yet, its initial creation already sees the
-        // resolved result.
-        if (GetRenderProxy() != nullptr)
-        {
-            RecreateRenderProxy();
-        }
-    })->Then([finish, cook_succeeded]() { finish(cook_succeeded); }, TargetThread::Main);
+    // a light that attaches later creates its render proxy from the resolved result
+    if (is_attached_)
+    {
+        RecreateRenderProxy();
+    }
+
+    // finishes once the render thread holds the result
+    TaskManager::RunInRenderThread([] {})->Then([finish, cook_succeeded]() { finish(cook_succeeded); },
+                                                TargetThread::Main);
 }
 
 const std::shared_ptr<TaskFuture<>> &SkyLight::OnCooked() const
@@ -482,36 +477,59 @@ const std::shared_ptr<TaskFuture<>> &SkyLight::OnCooked() const
     return cooked_future_;
 }
 
+void SkyLight::SetColor(const Vector3 &color)
+{
+    if (color == color_)
+    {
+        return;
+    }
+
+    color_ = color;
+    color_dirty_ = true;
+
+    MarkRenderStateDirty();
+}
+
 std::unique_ptr<RenderProxy> SkyLight::CreateRenderProxy()
 {
     auto proxy = std::make_unique<SkyRenderProxy>(cube_map_);
 
     proxy->SetData(color_);
-
-    if (node_->GetScene()->GetSkyLight() == this)
-    {
-        node_->GetScene()->GetRenderProxy()->SetSkyLight(proxy.get());
-    }
-    else
-    {
-        Log(Warn, "multiple sky lights detected, only the first one will take effect");
-    }
+    color_dirty_ = false;
 
     return proxy;
+}
+
+void SkyLight::CollectAttributeUpdates(RenderProxy *proxy, bool transform_changed,
+                                       std::vector<std::function<void()>> &updates)
+{
+    LightSourceComponent::CollectAttributeUpdates(proxy, transform_changed, updates);
+
+    if (color_dirty_)
+    {
+        color_dirty_ = false;
+        updates.emplace_back(
+            [sky_proxy = static_cast<SkyRenderProxy *>(proxy), color = color_]() { sky_proxy->SetData(color); });
+    }
 }
 
 void SkyLight::OnAttach()
 {
     LightSourceComponent::OnAttach();
 
-    ASSERT(!node_->GetScene()->GetSkyLight());
-
-    node_->GetScene()->SetSkyLight(this);
+    node_->GetScene()->AddSkyLight(this);
 
     if (HasSkyMap() && !cube_map_)
     {
         RequestCook();
     }
+}
+
+void SkyLight::OnDetach()
+{
+    node_->GetScene()->RemoveSkyLight(this);
+
+    LightSourceComponent::OnDetach();
 }
 
 bool SkyLight::ApplyCookedData(const std::vector<char> &payload)

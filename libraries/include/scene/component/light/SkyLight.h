@@ -24,10 +24,7 @@ public:
 
     ~SkyLight() override;
 
-    void SetColor(const Vector3 &color)
-    {
-        color_ = color;
-    }
+    void SetColor(const Vector3 &color);
 
     // only takes effect when no sky map is set
     [[nodiscard]] const Vector3 &GetColor() const
@@ -70,6 +67,8 @@ public:
 
     void OnAttach() override;
 
+    void OnDetach() override;
+
     [[nodiscard]] const std::shared_ptr<Image2DCube> &GetCubeMap() const
     {
         return cube_map_;
@@ -93,6 +92,9 @@ public:
 
 protected:
     std::unique_ptr<RenderProxy> CreateRenderProxy() override;
+
+    void CollectAttributeUpdates(RenderProxy *proxy, bool transform_changed,
+                                 std::vector<std::function<void()>> &updates) override;
 
 private:
     // retires the request chain exactly once, on the main thread
@@ -128,5 +130,8 @@ private:
     Vector3 sun_brightness_ = Ones;
 
     Vector3 sun_direction_ = Vector3(0, 1, 0);
+
+    // the render proxy has not got color_ yet
+    uint32_t color_dirty_ : 1 = 0;
 };
 } // namespace sparkle

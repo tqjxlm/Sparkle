@@ -9,10 +9,17 @@
 namespace sparkle
 {
 MaterialRenderProxy::MaterialRenderData::MaterialRenderData(const MaterialResource &material)
-    : metallic(material.metallic), roughness(material.roughness), eta(material.eta),
-      baseColor{material.base_color.x(), material.base_color.y(), material.base_color.z()},
-      emissiveColor{material.emissive_color.x(), material.emissive_color.y(), material.emissive_color.z()}
 {
+    SetParameters(material);
+}
+
+void MaterialRenderProxy::MaterialRenderData::SetParameters(const MaterialResource &material)
+{
+    metallic = material.metallic;
+    roughness = material.roughness;
+    eta = material.eta;
+    baseColor = {material.base_color.x(), material.base_color.y(), material.base_color.z()};
+    emissiveColor = {material.emissive_color.x(), material.emissive_color.y(), material.emissive_color.z()};
 }
 
 MaterialRenderProxy::MaterialRenderProxy(const MaterialResource &raw_material)
@@ -72,13 +79,32 @@ void MaterialRenderProxy::InitRenderResources(RHIContext *rhi, const RenderConfi
 
     parameter_buffer_ =
         rhi->CreateBuffer({.size = sizeof(MaterialRenderData),
-                           .usages = RHIBuffer::BufferUsage::UniformBuffer,
+                           .usages = RHIBuffer::BufferUsage::UniformBuffer | RHIBuffer::BufferUsage::TransferDst,
                            .mem_properties = RHIMemoryProperty::HostVisible | RHIMemoryProperty::HostCoherent,
                            .is_dynamic = false},
                           "MaterialParameters_" + name);
     parameter_buffer_->UploadImmediate(&render_data_);
 
     rhi_initialized_ = true;
+}
+
+bool MaterialRenderProxy::UpdateParameters(const MaterialResource &material)
+{
+    const bool emission_changed = material.emissive_color != raw_material_.emissive_color;
+
+    raw_material_ = material;
+    render_data_.SetParameters(material);
+
+    return emission_changed;
+}
+
+void MaterialRenderProxy::UploadParameters(RHIContext *rhi)
+{
+    // in-flight frames read the previous parameters: the upload is a copy ordered after them
+    if (rhi_initialized_)
+    {
+        parameter_buffer_->Upload(rhi, &render_data_);
+    }
 }
 
 void MaterialRenderProxy::PrintSample(const Vector2 &tex_coord) const

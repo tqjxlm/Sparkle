@@ -88,7 +88,7 @@ public:
 
     RHIResourceRef<RHIImageView> CreateImageView(RHIImage *image, const RHIImageView::Attribute &attribute) override;
 
-    RHIResourceRef<RHIBLAS> CreateBLAS(const TransformMatrix &transform, const RHIResourceRef<RHIBuffer> &vertex_buffer,
+    RHIResourceRef<RHIBLAS> CreateBLAS(const RHIResourceRef<RHIBuffer> &vertex_buffer,
                                        const RHIResourceRef<RHIBuffer> &index_buffer, uint32_t num_primitive,
                                        uint32_t num_vertex, const std::string &name) override;
 

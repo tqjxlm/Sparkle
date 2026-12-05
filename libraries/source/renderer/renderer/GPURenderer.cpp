@@ -313,7 +313,7 @@ void GPURenderer::Update()
     bool need_rebuild_tlas = false;
     std::unordered_set<uint32_t> primitives_to_update;
     const auto &primitive_changes = scene_render_proxy_->GetPrimitiveChangeList();
-    if (!primitive_changes.empty())
+    if (!primitive_changes.empty() || !scene_render_proxy_->GetUpdatedMaterialProxiesThisFrame().empty())
     {
         denoiser_reset_this_frame_ = true;
     }
@@ -329,6 +329,7 @@ void GPURenderer::Update()
                 const auto &blas = mesh->GetAccelerationStructure();
 
                 tlas_->SetBLAS(blas.get(), primitive->GetPrimitiveIndex());
+                tlas_->SetTransform(primitive->GetTransform().GetMatrix(), primitive->GetPrimitiveIndex());
             }
             else
             {
@@ -344,6 +345,7 @@ void GPURenderer::Update()
             need_rebuild_tlas = true;
             break;
         case SceneRenderProxy::PrimitiveChangeType::Update:
+            tlas_->SetTransform(primitive->GetTransform().GetMatrix(), to);
             primitives_to_update.insert(to);
             break;
         default:

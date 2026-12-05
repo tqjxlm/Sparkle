@@ -43,7 +43,7 @@ public:
     [[nodiscard]] float InverseAt(const Vector3 &p) const
     {
         ASSERT(utilities::IsNearlyZero((p - origin_).cross(direction_)));
-        return (p - origin_).x() / direction_.x();
+        return (p - origin_).dot(direction_) / direction_.squaredNorm();
     }
 
     [[nodiscard]] bool IsDebug() const
