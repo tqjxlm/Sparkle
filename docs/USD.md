@@ -20,23 +20,38 @@ Sparkle can load USD scenes (`.usda` / `.usdc` / `.usdz`) and export the active 
 
 Notes:
 
-* The stage is authored Z-up with 1 meter per unit, matching the engine's conventions.
+* Exported stages are authored Z-up with 1 meter per unit, matching the engine's conventions. On import, the root prim of a Y-up stage rotates +90° around X, and `metersPerUnit` scales it and the camera's `focusDistance` to meters. An unauthored `upAxis` is Y, the USD fallback; an unauthored `metersPerUnit` is 1, LightUSD's render fallback.
 * Prim names are sanitized to valid USD identifiers; the original node name is preserved in the `displayName` metadata and restored on import.
 * `SpherePrimitive` exports its tessellated unit-sphere mesh, so it reimports as a `MeshPrimitive`. Ray-traced silhouettes of reimported spheres are therefore triangle meshes, not analytic spheres.
 * Textures and the sky map go under `textures/`: next to an exported `.usda` / `.usdc`, which can then be copied around as a directory, or inside an exported `.usdz`, which holds a `.usdc` layer and its assets in one file. On import, asset paths of a `.usdz` resolve to its entries.
+* On import, a `Mesh` prim with its own transform becomes a child node named after the prim, which carries the transform. A `Mesh` without one, as `USDExporter` writes it, adds its primitives to its parent's node.
+* On import, each USD `Material` becomes one `Material`, shared by every mesh bound to it. A mesh without a material binding gets the default material.
+* On import, a mesh with `GeomSubset` material bindings (family `materialBind`) becomes one `MeshPrimitive` per subset on the mesh's node, each holding only its faces and their vertices, plus one with the mesh's own binding for the faces no subset holds. Each exports as its own `GeomMesh`.
 * On import, an orbit camera is reconstructed from the camera `Xform` and `focusDistance`: the orbit center is assumed to be the focus point.
 * Asset references inside a USD file are resolved in the same storage domain as the file itself (packaged resource vs. generated file), see `Path` in [libraries/include/core/Path.h](../libraries/include/core/Path.h).
 
 ## Known limitations
 
-* Only triangle meshes with a material are exported. Meshes without a material are skipped (`USDLoader` also skips them on import).
+* Only triangle meshes are exported. A primitive without a material does not render and is not exported; the default material exports as a regular `Material`.
 * Only one camera per scene is supported (the main camera).
 * Animated attributes, skeletons and point/area lights are not supported in either direction.
+* On import, `Camera`, `DistantLight` and `DomeLight` prims take their parent's transform; their own transforms are ignored.
+* The renderers have no sky rotation: a `DomeLight`'s transforms, the root rotation of a Y-up stage included, do not orient the sky map, whose top row always faces +Z.
 * Textures and the sky map are decoded by `Image2D` (stb_image), so only the formats stb reads (PNG, JPEG, HDR, ...) load. EXR is not supported.
 * A `.usdz` export packs `.hdr` sky maps and float textures as `.hdr` files, which the USDZ specification does not list as package formats, so strict validators such as `usdchecker` flag them.
 * On import, any `UsdPreviewSurface` with a constant `opacity < 1` becomes a `DieletricMaterial` (glass) with `eta = ior`. Alpha-blended materials are not supported.
 * `UsdPreviewSurface` has a single input per channel, so a texture is exported without its constant factor (`base_color` / `emissive_color`). Factors other than 1 are lost in a round trip.
 * Exported materials are only guaranteed to round-trip through Sparkle. The `UsdPreviewSurface` `normal` input is connected without the conventional `scale`/`bias` of (2, -1), and dielectrics are encoded as `opacity = 0`, so external viewers may misread normal maps and render glass as invisible.
+
+## glTF Import
+
+glTF models (`.gltf` with external or embedded buffers, and binary `.glb`) load through [GLTFLoader](../libraries/source/io/scene/GLTFLoader.cpp) into one `SceneNode` per glTF node, under a root node the caller places. They reach USD through export, as the glTF models of the [packaged TestScene](#packaged-testscene) do.
+
+* glTF is Y-up: each top-level node rotates +90° around X, so the loaded root's transform stays the caller's. Every node keeps its authored translation, rotation and scale, or its `matrix`, so children inherit their parents' transforms.
+* A glTF mesh loads once: every node that uses it shares its `Mesh`, with one `MeshPrimitive` per glTF primitive.
+* Material factors always apply and a texture multiplies its factor, as glTF defines: `baseColorFactor` (RGB), `metallicFactor`, `roughnessFactor` and `emissiveFactor`. The forward, deferred, gpu and cpu pipelines all shade with factor times texture.
+* A primitive without a material gets the default material. Triangle lists, strips and fans load; points and lines are skipped.
+* Base color alpha, occlusion textures, texture coordinate sets other than 0 and material extensions are ignored.
 
 ## Export API
 
