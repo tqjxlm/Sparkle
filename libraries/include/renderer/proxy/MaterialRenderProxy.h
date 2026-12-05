@@ -49,6 +49,9 @@ public:
         alignas(16) std::array<float, 3> emissiveColor;
 
         explicit MaterialRenderData(const MaterialResource &material);
+
+        // the parameters other than the texture ids
+        void SetParameters(const MaterialResource &material);
     };
 
     static_assert(std::is_standard_layout_v<MaterialRenderData>);
@@ -88,6 +91,13 @@ public:
     }
 
     void PrintSample(const Vector2 &tex_coord) const;
+
+    // takes the parameters of material, whose textures are the ones this proxy has. returns whether the emission
+    // changed
+    bool UpdateParameters(const MaterialResource &material);
+
+    // the parameter buffer gets the parameters, once the render resources exist
+    void UploadParameters(RHIContext *rhi);
 
 #pragma endregion
 
@@ -178,7 +188,7 @@ private:
                                                       uint32_t &out_id, const std::string &name);
 
     // a copy, so the render thread never reads the material
-    const MaterialResource raw_material_;
+    MaterialResource raw_material_;
 
     RHIResourceRef<RHIImage> base_color_texture_;
     RHIResourceRef<RHIImage> normal_texture_;

@@ -84,7 +84,7 @@ private:
 
     void Remove(Scene *scene)
     {
-        const auto *material_proxy = material_->GetRenderProxy();
+        const auto *material_proxy = scene->GetMaterialRenderProxy(material_.get());
         Expect(material_proxy != nullptr, "the material has a render proxy while the sphere uses it");
 
         sphere_->SetMaterial(MaterialManager::Instance().GetDefaultMaterial());

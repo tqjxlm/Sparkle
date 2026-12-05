@@ -305,6 +305,61 @@
         }
     },
     {
+        "name": "material_update",
+        "test_case": "material_update",
+        "description": "Turns the base color of the largest primitive's material red at runtime between two screenshots, on the forward pipeline, whose mesh passes bind the material's parameter buffer; the material's render proxy must hold the parameters set last once the render thread ran the frame's updates, and the evaluator requires the render to turn red.",
+        "app_args": ["--clear_screenshots", "true", "--pipeline", "forward"],
+        "scene_args": ["--scene", "{scene}"],
+        "evaluator": {
+            "script": "tests/scene/material_update_test.py",
+            "args": ["--framework", "{framework}", "--channel", "red"]
+        }
+    },
+    {
+        "name": "deferred_material_update",
+        "test_case": "material_update",
+        "description": "material_update on the deferred pipeline, whose G-buffer pass binds the material's parameter buffer.",
+        "app_args": ["--clear_screenshots", "true", "--pipeline", "deferred"],
+        "scene_args": ["--scene", "{scene}"],
+        "evaluator": {
+            "script": "tests/scene/material_update_test.py",
+            "args": ["--framework", "{framework}", "--channel", "red"]
+        }
+    },
+    {
+        "name": "gpu_material_update",
+        "test_case": "material_update",
+        "description": "material_update on the gpu pipeline, whose bindless material buffer takes the new parameters and whose accumulation and denoiser history restart.",
+        "app_args": ["--clear_screenshots", "true", "--pipeline", "gpu", "--max_spp", "4"],
+        "scene_args": ["--scene", "{scene}"],
+        "evaluator": {
+            "script": "tests/scene/material_update_test.py",
+            "args": ["--framework", "{framework}", "--channel", "red"]
+        }
+    },
+    {
+        "name": "cpu_material_update",
+        "test_case": "material_update",
+        "description": "material_update on the cpu pipeline, which reads the material's render proxy and restarts its accumulation, at one sample per pixel and a small resolution.",
+        "app_args": ["--clear_screenshots", "true", "--pipeline", "cpu", "--max_spp", "1", "--width", "320", "--height", "180"],
+        "scene_args": ["--scene", "{scene}"],
+        "evaluator": {
+            "script": "tests/scene/material_update_test.py",
+            "args": ["--framework", "{framework}", "--channel", "red"]
+        }
+    },
+    {
+        "name": "gpu_material_emission_update",
+        "test_case": "material_emission_update",
+        "description": "Turns the largest primitive's material black and green-emissive at runtime on the gpu pipeline, so next event estimation samples a new emitter and its emissive triangles rebuild; the material's render proxy must hold the parameters set last, and the evaluator requires the render to turn green.",
+        "app_args": ["--clear_screenshots", "true", "--pipeline", "gpu", "--max_spp", "4"],
+        "scene_args": ["--scene", "{scene}"],
+        "evaluator": {
+            "script": "tests/scene/material_update_test.py",
+            "args": ["--framework", "{framework}", "--channel", "green"]
+        }
+    },
+    {
         "name": "mesh_sharing",
         "test_case": "mesh_sharing",
         "description": "Attaches primitives that share one mesh on the forward pipeline and asserts on the render thread that their render proxies share one mesh render resource, which outlives all but the last of them and is released with the last.",
@@ -400,7 +455,7 @@
     {
         "name": "scene_replacement",
         "test_case": "scene_replacement",
-        "description": "The scene reloaded twice in one frame around a newly attached component, so the second load replaces it while the first still runs and render commands of the replaced components are queued, then a second scene destroyed while the render thread holds its proxies. The scene and the render thread must hold what the last load brought and nothing else, and the frame is FLIP-compared against the published ground truth.",
+        "description": "The scene reloaded twice in one frame around a newly attached component, so the second load replaces it while the first still runs and render commands of the replaced components are queued, then a scene of the test's own destroyed while the render thread holds its proxies and while another one shares its material, which must keep its own render proxy of the material and get its parameter change. The scene and the render thread must hold what the last load brought and nothing else, and the frame is FLIP-compared against the published ground truth.",
         "app_args": ["--clear_screenshots", "true", "--pipeline", "forward"],
         "scene_args": ["--scene", "{scene}"],
         "evaluator": {
@@ -423,6 +478,18 @@
         "name": "parent_move",
         "test_case": "parent_move",
         "description": "A sphere on a child node attaches under a moved parent and an anchor node, then the anchor moves; the sphere's world bounds and its render proxy's transform must follow every ancestor.",
+        "app_args": ["--pipeline", "forward"]
+    },
+    {
+        "name": "sphere_parent_scale",
+        "test_case": "sphere_parent_scale",
+        "description": "A sphere with its own scale attaches under a scaled parent, then the parent's scale changes; the sphere's world bounds and the radius its render proxy intersects must follow the parent's scale times its own.",
+        "app_args": ["--pipeline", "forward"]
+    },
+    {
+        "name": "camera_parent",
+        "test_case": "camera_parent",
+        "description": "An orbit camera attaches under a translated, rotated and scaled parent next to a reference camera at its world pose under the scene root; both must derive the same orbit, and their render proxies must see the same view, also after both orbit to the same posture.",
         "app_args": ["--pipeline", "forward"]
     },
     {

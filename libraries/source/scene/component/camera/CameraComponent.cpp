@@ -85,6 +85,40 @@ std::vector<std::unique_ptr<EventSubscription>> CameraComponent::BindSceneInput(
     return subscriptions;
 }
 
+Transform CameraComponent::GetWorldPose() const
+{
+    const auto &local = GetLocalTransform();
+    const auto *parent = node_->GetParent();
+    if (!parent)
+    {
+        return local;
+    }
+
+    const auto &parent_transform = parent->GetTransform();
+
+    // the world-to-camera rotation undoes the parent's rotation before the local one. under a parent without a
+    // transform both products are exact, so the pose's matrix is the local one bit for bit
+    TransformData pose = TransformData::Identity();
+    pose.linear() =
+        local.GetMatrix().topLeftCorner<3, 3>() * parent_transform.GetRotation().conjugate().toRotationMatrix();
+    pose.translation() = parent_transform.TransformPoint(local.GetTranslation());
+
+    return Transform(pose, pose.inverse(Eigen::TransformTraits::Affine));
+}
+
+void CameraComponent::SetWorldPose(const Vector3 &position, const Rotation &rotation)
+{
+    const auto *parent = node_->GetParent();
+    if (!parent)
+    {
+        node_->SetTransform(position, rotation);
+        return;
+    }
+
+    const auto &parent_transform = parent->GetTransform();
+    node_->SetTransform(parent_transform.GetInvTransformData() * position, rotation * parent_transform.GetRotation());
+}
+
 void CameraComponent::SetExposure(float exposure)
 {
     // TODO(tqjxlm): exposure as in photography terminology

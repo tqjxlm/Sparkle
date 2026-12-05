@@ -54,9 +54,15 @@ private:
     // a new render proxy from the component's current state, without the transform
     [[nodiscard]] virtual std::unique_ptr<RenderProxy> CreateRenderProxy() = 0;
 
+    // the transform the render proxy gets: the world transform, unless the component places its proxy otherwise
+    [[nodiscard]] virtual Transform GetRenderTransform() const
+    {
+        return GetTransform();
+    }
+
     RenderProxy *render_proxy_ = nullptr;
 
-    // the world transform the render proxy got last
+    // the render transform the render proxy got last
     Mat4 sent_transform_ = Mat4::Identity();
 
     // in the scene's list of render state changes

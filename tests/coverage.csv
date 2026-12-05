@@ -19,6 +19,11 @@ primitive_move,x,x,x,x,x,x
 primitive_churn,,x,,,,x
 deferred_primitive_churn,,,,,,x
 gpu_primitive_churn,,,,,,x
+material_update,,x,,,,x
+deferred_material_update,,,,,,x
+gpu_material_update,,,,,,x
+cpu_material_update,,,,,,x
+gpu_material_emission_update,,,,,,x
 mesh_sharing,,x,,,,x
 gpu_mesh_sharing,,,,,,x
 cpu_intersection_transform,,x,,,,x
@@ -39,6 +44,8 @@ scene_load_failure,,x,x,x,,x
 scene_replacement,,x,,,,x
 render_thread_stop,,x,,,,x
 parent_move,,x,,,,x
+sphere_parent_scale,,x,,,,x
+camera_parent,,x,,,,x
 scene_roles,,x,,,,x
 node_reattach,,x,,,,x
 scene_removal_no_flush,,x,,,,x

@@ -47,7 +47,7 @@ void RenderableComponent::RecreateRenderProxy()
 {
     auto proxy = CreateRenderProxy();
 
-    const auto &transform = GetTransform();
+    const auto transform = GetRenderTransform();
     proxy->UpdateTransform(transform);
     sent_transform_ = transform.GetMatrix();
 
@@ -95,7 +95,7 @@ void RenderableComponent::CollectRenderUpdates(std::vector<std::function<void()>
         return;
     }
 
-    const auto &transform = GetTransform();
+    const auto transform = GetRenderTransform();
     const bool transform_changed = transform.GetMatrix() != sent_transform_;
     if (transform_changed)
     {

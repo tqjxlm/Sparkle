@@ -26,17 +26,17 @@ void OrbitCameraComponent::UpdateTransform()
 
     const Vector3 position = relative_direction * -radius_ + center_;
 
-    GetNode()->SetTransform(position, -relative_rotation);
+    SetWorldPose(position, utilities::EulerRotationToRotationAxis(-relative_rotation));
 }
 
 void OrbitCameraComponent::SetupFromTransform()
 {
-    const auto &transform = GetTransform();
+    const auto pose = GetWorldPose();
 
-    const Vector3 position = transform.GetTranslation();
+    const Vector3 position = pose.GetTranslation();
 
-    // camera nodes store the world-to-camera rotation, so the world-space forward needs the inverse
-    const Vector3 forward = transform.GetRotation().conjugate() * Front;
+    // the pose holds the world-to-camera rotation, so the world-space forward needs the inverse
+    const Vector3 forward = pose.GetRotation().conjugate() * Front;
 
     // yaw: project forward onto XY plane and get angle with Y axis
     yaw_ = utilities::ToDegree(std::atan2(forward.x(), forward.y()));

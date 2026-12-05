@@ -20,6 +20,7 @@
 #include <iterator>
 #include <queue>
 #include <ranges>
+#include <utility>
 
 namespace sparkle
 {
@@ -117,6 +118,17 @@ void Scene::ProcessChange()
     }
     render_state_changes_.clear();
 
+    for (auto *material : material_changes_)
+    {
+        auto &usage = material_usage_.at(material);
+        usage.changed = false;
+        updates.emplace_back(
+            [scene_proxy = GetRenderProxy(), proxy = usage.render_proxy, parameters = material->GetRawMaterial()]() {
+                scene_proxy->UpdateMaterial(proxy, parameters);
+            });
+    }
+    material_changes_.clear();
+
     if (updates.empty())
     {
         return;
@@ -138,6 +150,22 @@ void Scene::AddRenderStateChange(RenderableComponent *component)
 void Scene::RemoveRenderStateChange(RenderableComponent *component)
 {
     std::erase(render_state_changes_, component);
+}
+
+void Scene::AddMaterialChange(Material *material)
+{
+    auto &usage = material_usage_.at(material);
+    if (!usage.changed)
+    {
+        usage.changed = true;
+        material_changes_.push_back(material);
+    }
+}
+
+MaterialRenderProxy *Scene::GetMaterialRenderProxy(Material *material) const
+{
+    const auto usage = material_usage_.find(material);
+    return usage == material_usage_.end() ? nullptr : usage->second.render_proxy;
 }
 
 void Scene::RecreateRenderProxy()
@@ -168,16 +196,16 @@ void Scene::RecreateRenderProxy()
         renderable->DestroyRenderProxy();
     }
 
-    for (auto *material : material_usage_ | std::views::keys)
+    for (auto &[material, usage] : material_usage_)
     {
-        RemoveMaterialRenderProxy(material);
+        RemoveMaterialRenderProxy(material, usage);
     }
 
     render_proxy_ = CreateRenderProxy();
 
-    for (auto *material : material_usage_ | std::views::keys)
+    for (auto &[material, usage] : material_usage_)
     {
-        AddMaterialRenderProxy(material);
+        AddMaterialRenderProxy(material, usage);
     }
 
     for (auto *renderable : renderables)
@@ -266,9 +294,10 @@ void Scene::UnregisterMaterial(Material *material)
         return;
     }
 
-    if (--usage->second == 0)
+    if (--usage->second.count == 0)
     {
-        RemoveMaterialRenderProxy(material);
+        RemoveMaterialRenderProxy(material, usage->second);
+        material->RemoveScene(this);
 
         material_usage_.erase(usage);
     }
@@ -276,26 +305,38 @@ void Scene::UnregisterMaterial(Material *material)
 
 void Scene::RegisterMaterial(Material *material)
 {
-    if (material_usage_[material]++ == 0)
+    auto &usage = material_usage_[material];
+    if (usage.count++ == 0)
     {
-        AddMaterialRenderProxy(material);
+        material->AddScene(this);
+        AddMaterialRenderProxy(material, usage);
     }
 }
 
-void Scene::AddMaterialRenderProxy(Material *material)
+void Scene::AddMaterialRenderProxy(Material *material, MaterialUsage &usage)
 {
+    auto created = material->CreateRenderProxy();
+    usage.render_proxy = created.get();
+
     // the render task takes ownership: every queued render task runs, also when the render thread stops
-    TaskManager::RunInRenderThread([scene_proxy = GetRenderProxy(), proxy = material->CreateRenderProxy().release()]() {
+    TaskManager::RunInRenderThread([scene_proxy = GetRenderProxy(), proxy = created.release()]() {
         scene_proxy->AddMaterial(std::unique_ptr<MaterialRenderProxy>(proxy));
     });
 }
 
-void Scene::RemoveMaterialRenderProxy(Material *material)
+void Scene::RemoveMaterialRenderProxy(Material *material, MaterialUsage &usage)
 {
-    TaskManager::RunInRenderThread([scene_proxy = GetRenderProxy(), proxy = material->ReleaseRenderProxy()]() {
-        scene_proxy->RemoveMaterial(proxy);
-        proxy->Destroy();
-    });
+    if (usage.changed)
+    {
+        usage.changed = false;
+        std::erase(material_changes_, material);
+    }
+
+    TaskManager::RunInRenderThread(
+        [scene_proxy = GetRenderProxy(), proxy = std::exchange(usage.render_proxy, nullptr)]() {
+            scene_proxy->RemoveMaterial(proxy);
+            proxy->Destroy();
+        });
 }
 
 void Scene::AddCamera(CameraComponent *camera)

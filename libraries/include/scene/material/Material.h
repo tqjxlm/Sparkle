@@ -2,11 +2,12 @@
 
 #include "io/Material.h"
 
-#include <utility>
+#include <vector>
 
 namespace sparkle
 {
 class MaterialRenderProxy;
+class Scene;
 
 class Material
 {
@@ -23,10 +24,14 @@ public:
     // main thread. a render proxy from a copy of the material, which the caller hands to the render thread
     [[nodiscard]] std::unique_ptr<MaterialRenderProxy> CreateRenderProxy();
 
-    // main thread. gives up the render proxy, which the caller removes on the render thread
-    [[nodiscard]] MaterialRenderProxy *ReleaseRenderProxy()
+    // main thread. each scene that uses the material holds a render proxy of its own and gets the parameter changes
+    void AddScene(Scene *scene);
+
+    void RemoveScene(Scene *scene);
+
+    [[nodiscard]] bool IsInAnyScene() const
     {
-        return std::exchange(render_proxy_, nullptr);
+        return !scenes_.empty();
     }
 
     [[nodiscard]] Type GetType() const
@@ -40,12 +45,22 @@ public:
         return raw_material_;
     }
 
-    // the render proxy the render thread holds, or will once the render commands queued so far ran. the main thread
-    // passes it to render commands and never dereferences it
-    [[nodiscard]] MaterialRenderProxy *GetRenderProxy()
-    {
-        return render_proxy_;
-    }
+#pragma region Parameters
+
+    // main thread. a parameter change reaches the render proxies with the next batch of render updates of the scenes
+    // that use the material. textures and the type never change
+
+    void SetBaseColor(const Vector3 &base_color);
+
+    void SetEmissiveColor(const Vector3 &emissive_color);
+
+    void SetMetallic(float metallic);
+
+    void SetRoughness(float roughness);
+
+    void SetEta(float eta);
+
+#pragma endregion
 
 protected:
     virtual std::unique_ptr<MaterialRenderProxy> CreateRenderProxyInternal() = 0;
@@ -57,6 +72,8 @@ protected:
     Type type_ = Num;
 
 private:
-    MaterialRenderProxy *render_proxy_ = nullptr;
+    void MarkParametersDirty();
+
+    std::vector<Scene *> scenes_;
 };
 } // namespace sparkle
