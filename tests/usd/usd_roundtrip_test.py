@@ -22,7 +22,7 @@ import static_render_reference  # noqa: E402
 
 ORIGINAL_NAME = "usd_round_trip_original.png"
 # one per format exported by UsdRoundTripTest::ExportedSceneFormats
-REIMPORTED_NAMES = {fmt: f"usd_round_trip_reimported_{fmt}.png" for fmt in ("usda", "usdc")}
+REIMPORTED_NAMES = {fmt: f"usd_round_trip_reimported_{fmt}.png" for fmt in ("usda", "usdc", "usdz")}
 
 # self-comparison in the same run and configuration, so the noise floor is near zero. mean FLIP
 # dilutes localized errors (a small broken region barely moves it), so the threshold must stay tight.

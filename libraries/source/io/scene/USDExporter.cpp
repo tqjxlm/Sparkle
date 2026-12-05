@@ -18,12 +18,15 @@
 #include <format>
 #include <initializer_list>
 #include <layer/layer.hh>
+#include <map>
+#include <span>
 #include <sstream>
 #include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <writer/usda-writer.hh>
 #include <writer/usdc-writer.hh>
+#include <writer/usdz-writer.hh>
 
 namespace sparkle
 {
@@ -81,6 +84,10 @@ struct ExportContext
 {
     // parent directory of the output file. all relative asset references are resolved against it.
     Path output_dir;
+
+    // .usdz output: assets go into the package, keyed by their relative path, instead of beside the file
+    bool package = false;
+    std::map<std::string, std::vector<uint8_t>> package_assets;
 
     lightusd::Layer layer;
 
@@ -172,7 +179,25 @@ void SetDisplayName(lightusd::PrimSpec &prim, const std::string &name)
     prim.meta().setDisplayNameAuthored();
 }
 
-// writes the texture image beside the output file and returns its path relative to output_dir.
+// writes an asset file at relative_path: beside the output file, or into the package
+bool WriteAsset(ExportContext &ctx, const std::string &relative_path, std::span<const char> data)
+{
+    if (ctx.package)
+    {
+        ctx.package_assets[relative_path].assign(data.begin(), data.end());
+        return true;
+    }
+
+    const Path file_path(ctx.output_dir.path / relative_path, ctx.output_dir.type);
+    if (FileManager::GetNativeFileManager()->Write(file_path, data.data(), data.size()).empty())
+    {
+        Log(Error, "USDExporter: failed to write {}", file_path.path.string());
+        return false;
+    }
+    return true;
+}
+
+// writes the texture image as an asset and returns its path relative to output_dir.
 std::string ExportTexture(ExportContext &ctx, const Image2D &image)
 {
     if (auto it = ctx.exported_textures.find(&image); it != ctx.exported_textures.end())
@@ -190,10 +215,10 @@ std::string ExportTexture(ExportContext &ctx, const Image2D &image)
 
     std::string relative_path = std::string(TextureDirName) + "/" + file_name;
 
-    Path file_path(ctx.output_dir.path / relative_path, ctx.output_dir.type);
-    if (!image.WriteToFile(file_path))
+    const auto data = image.Encode();
+    if (data.empty() || !WriteAsset(ctx, relative_path, data))
     {
-        Log(Error, "USDExporter: failed to write texture {}", file_path.path.string());
+        Log(Error, "USDExporter: failed to export texture {}", relative_path);
         ctx.success = false;
     }
 
@@ -511,13 +536,21 @@ void ExportSkyLight(ExportContext &ctx, const std::string &parent_path, const Sk
     std::string relative_path;
     if (!sky_map_path.empty())
     {
-        // copy the sky map file beside the output so the exported scene is self-contained.
+        // copy the sky map file as an asset so the exported scene is self-contained.
         // sky maps can be found either in resources or in generated files (see Image2D::LoadFromFile).
-        auto *file_manager = FileManager::GetNativeFileManager();
-        auto data = file_manager->Read(Path::Resource(sky_map_path));
-        if (data.empty())
+        std::vector<char> data;
+        if (light.GetSkyMapData())
         {
-            data = file_manager->Read(Path::Internal(sky_map_path));
+            data = *light.GetSkyMapData();
+        }
+        else
+        {
+            auto *file_manager = FileManager::GetNativeFileManager();
+            data = file_manager->Read(Path::Resource(sky_map_path));
+            if (data.empty())
+            {
+                data = file_manager->Read(Path::Internal(sky_map_path));
+            }
         }
 
         if (data.empty())
@@ -529,10 +562,8 @@ void ExportSkyLight(ExportContext &ctx, const std::string &parent_path, const Sk
 
         relative_path = std::string(TextureDirName) + "/" + std::filesystem::path(sky_map_path).filename().string();
 
-        Path target_path(ctx.output_dir.path / relative_path, ctx.output_dir.type);
-        if (file_manager->Write(target_path, data).empty())
+        if (!WriteAsset(ctx, relative_path, data))
         {
-            Log(Error, "USDExporter: failed to write sky map {}", target_path.path.string());
             ctx.success = false;
             return;
         }
@@ -640,17 +671,19 @@ bool USDExporter::Export(Scene *scene, const Path &output_file)
     }
 
     const auto extension = output_file.path.extension();
-    if (extension != ".usda" && extension != ".usdc")
+    if (extension != ".usda" && extension != ".usdc" && extension != ".usdz")
     {
-        Log(Error, "USDExporter: output must be .usda or .usdc: {}", output_file.path.string());
+        Log(Error, "USDExporter: output must be .usda, .usdc or .usdz: {}", output_file.path.string());
         return false;
     }
 
     ExportContext ctx;
     ctx.output_dir = Path(output_file.path.parent_path(), output_file.type);
+    ctx.package = extension == ".usdz";
 
     auto *file_manager = FileManager::GetNativeFileManager();
-    if (!file_manager->TryCreateDirectory(Path(ctx.output_dir.path / TextureDirName, ctx.output_dir.type)))
+    if (!ctx.package &&
+        !file_manager->TryCreateDirectory(Path(ctx.output_dir.path / TextureDirName, ctx.output_dir.type)))
     {
         Log(Error, "USDExporter: failed to create output directory {}", ctx.output_dir.path.string());
         return false;
@@ -670,10 +703,23 @@ bool USDExporter::Export(Scene *scene, const Path &output_file)
 
     std::vector<char> data;
     std::string err;
-    if (!SerializeLayer(ctx.layer, extension == ".usdc", &data, &err))
+    if (!SerializeLayer(ctx.layer, extension != ".usda", &data, &err))
     {
         Log(Error, "USDExporter: failed to save {}: {}", output_file.path.string(), err);
         return false;
+    }
+
+    if (ctx.package)
+    {
+        std::vector<uint8_t> package;
+        const auto result = lightusd::WriteUSDZFromUSDCAndAssetsToMemory(
+            package, reinterpret_cast<const uint8_t *>(data.data()), data.size(), ctx.package_assets);
+        if (!result.success)
+        {
+            Log(Error, "USDExporter: failed to package {}: {}", output_file.path.string(), result.error);
+            return false;
+        }
+        data.assign(package.begin(), package.end());
     }
 
     if (file_manager->Write(output_file, data).empty())

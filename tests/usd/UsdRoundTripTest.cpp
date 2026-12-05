@@ -113,7 +113,7 @@ static std::shared_ptr<TaskFuture<>> BuildTestScene(Scene *scene)
 class UsdRoundTripTest : public TestCase
 {
 public:
-    static constexpr std::array<const char *, 2> ExportedSceneFormats = {"usda", "usdc"};
+    static constexpr std::array<const char *, 3> ExportedSceneFormats = {"usda", "usdc", "usdz"};
 
     // give a freshly (re)built scene some frames to settle (proxy rebuilds, accumulation restart)
     // before trusting the renderer's screenshot readiness again.

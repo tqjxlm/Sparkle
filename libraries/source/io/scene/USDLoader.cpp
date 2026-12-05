@@ -20,6 +20,8 @@
 #include <cmath>
 #include <filesystem>
 #include <load-usd.hh>
+#include <reader/usdz-reader.hh>
+#include <span>
 #include <stage/stage.hh>
 #include <tydra/render-converter.hh>
 #include <unordered_map>
@@ -58,6 +60,8 @@ struct USDLoaderContext
     const Path &asset_root;
     const lightusd::Stage &stage;
     const tydra::RenderScene &render_scene;
+    // the .usdz package the scene was read from, null for a plain USD file
+    const lightusd::USDZReader *package;
     // decoded once per tydra image, keyed by image id
     std::unordered_map<int32_t, std::shared_ptr<const Image2D>> &decoded_images;
 };
@@ -131,7 +135,29 @@ static std::shared_ptr<Image2D> CopyImage(const Image2D &source, PixelFormat for
     return copy;
 }
 
-static std::shared_ptr<const Image2D> DecodeImage(const USDLoaderContext &ctx, int32_t image_id, const Path &file_path)
+// the content of the package entry asset_path names. empty if there is no such entry.
+static std::span<const char> FindPackageEntry(const lightusd::USDZReader &package, const std::string &asset_path)
+{
+    const auto name = std::filesystem::path(asset_path).lexically_normal().generic_string();
+    for (size_t i = 0; i < package.NumEntries(); i++)
+    {
+        if (package.EntryName(i) == name)
+        {
+            return {reinterpret_cast<const char *>(package.EntryData(i)), package.EntrySize(i)};
+        }
+    }
+    return {};
+}
+
+// a package's assets are named as if they were files under the package file, e.g. "scene.usdz/textures/a.png"
+static std::filesystem::path GetAssetParent(const USDLoaderContext &ctx)
+{
+    return ctx.package ? ctx.asset_root.path : ctx.asset_root.path.parent_path();
+}
+
+// package_entry is the image's content for a package, empty otherwise
+static std::shared_ptr<const Image2D> DecodeImage(const USDLoaderContext &ctx, int32_t image_id, const Path &file_path,
+                                                  std::span<const char> package_entry)
 {
     if (auto it = ctx.decoded_images.find(image_id); it != ctx.decoded_images.end())
     {
@@ -139,7 +165,9 @@ static std::shared_ptr<const Image2D> DecodeImage(const USDLoaderContext &ctx, i
     }
 
     std::shared_ptr<Image2D> decoded = std::make_shared<Image2D>();
-    if (!decoded->LoadFromFile(file_path))
+    const bool loaded = ctx.package ? decoded->LoadFromMemory(package_entry, file_path.path.string())
+                                    : decoded->LoadFromFile(file_path);
+    if (!loaded)
     {
         decoded = nullptr;
     }
@@ -168,14 +196,17 @@ static std::shared_ptr<Image2D> CreateTexture(const USDLoaderContext &ctx, size_
 
     // asset paths are relative to the USD file, in the same storage domain as the file itself.
     // path-join and normalize: archive-backed storage (e.g. Android assets) needs ".." resolved for literal lookups.
-    const auto scene_parent = ctx.asset_root.path.parent_path();
-    const Path file_path((scene_parent / image.asset_identifier).lexically_normal(), ctx.asset_root.type);
+    const auto asset_parent = GetAssetParent(ctx);
+    const Path file_path((asset_parent / image.asset_identifier).lexically_normal(), ctx.asset_root.type);
 
     // artifact identities exist only for packaged content: exported or external scenes load their textures raw
     const std::string identity =
-        ctx.asset_root.type == PathType::Resource ? MakeTextureIdentity(scene_parent, image.asset_identifier) : "";
+        ctx.asset_root.type == PathType::Resource ? MakeTextureIdentity(asset_parent, image.asset_identifier) : "";
 
-    if (!FileManager::GetNativeFileManager()->Exists(file_path))
+    const auto package_entry =
+        ctx.package ? FindPackageEntry(*ctx.package, image.asset_identifier) : std::span<const char>{};
+    const bool found = ctx.package ? !package_entry.empty() : FileManager::GetNativeFileManager()->Exists(file_path);
+    if (!found)
     {
         // inside a stripped package the cooked artifact fully replaces the source, so resolve by identity alone
         if (!identity.empty())
@@ -187,7 +218,7 @@ static std::shared_ptr<Image2D> CreateTexture(const USDLoaderContext &ctx, size_
         return nullptr;
     }
 
-    const auto decoded = DecodeImage(ctx, image_id, file_path);
+    const auto decoded = DecodeImage(ctx, image_id, file_path, package_entry);
     if (!decoded)
     {
         return nullptr;
@@ -488,9 +519,22 @@ static std::shared_ptr<SkyLight> LoadSkyLight(const tydra::SceneNode &node, cons
 
     // the texture path is relative to the USD file
     const auto &sky_map = ctx.render_scene.images[static_cast<size_t>(texture_id)];
-    auto sky_map_path = (ctx.asset_root.path.parent_path() / sky_map.asset_identifier).lexically_normal().string();
+    auto sky_map_path = (GetAssetParent(ctx) / sky_map.asset_identifier).lexically_normal().string();
 
-    light->SetSkyMap(sky_map_path);
+    if (!ctx.package)
+    {
+        light->SetSkyMap(sky_map_path);
+        return light;
+    }
+
+    const auto entry = FindPackageEntry(*ctx.package, sky_map.asset_identifier);
+    if (entry.empty())
+    {
+        Log(Error, "USDLoader: sky map not found in package: {}", sky_map.asset_identifier);
+        return light;
+    }
+    // the sky light cooks asynchronously, after the package buffer is gone
+    light->SetSkyMap(sky_map_path, std::make_shared<const std::vector<char>>(entry.begin(), entry.end()));
 
     return light;
 }
@@ -558,7 +602,8 @@ static std::shared_ptr<SceneNode> LoadNode(const tydra::SceneNode &node, const U
     return scene_node;
 }
 
-static std::shared_ptr<SceneNode> LoadScene(const Path &asset_root, const lightusd::Stage &stage, Scene *scene)
+static std::shared_ptr<SceneNode> LoadScene(const Path &asset_root, const lightusd::Stage &stage,
+                                            const lightusd::USDZReader *package, Scene *scene)
 {
     // texture pixels are decoded by CreateTexture through the file manager, so tydra only records the asset paths
     tydra::ConverterConfig config;
@@ -602,6 +647,7 @@ static std::shared_ptr<SceneNode> LoadScene(const Path &asset_root, const lightu
         .asset_root = asset_root,
         .stage = stage,
         .render_scene = render_scene,
+        .package = package,
         .decoded_images = decoded_images,
     };
 
@@ -641,7 +687,16 @@ std::shared_ptr<SceneNode> USDLoader::Load(Scene *scene)
 
     Log(Debug, "USDLoader: loading file {} ok", path_string);
 
-    auto root_node = LoadScene(asset_root_, stage, scene);
+    // textures and the sky map of a .usdz are its entries. the reader borrows data, which outlives the load.
+    lightusd::USDZReader package;
+    const bool is_package = asset_root_.path.extension() == ".usdz";
+    if (is_package && !package.Open(reinterpret_cast<const uint8_t *>(data.data()), data.size()))
+    {
+        Log(Error, "USDLoader: failed to read package {}. {}", path_string, package.Error());
+        return nullptr;
+    }
+
+    auto root_node = LoadScene(asset_root_, stage, is_package ? &package : nullptr, scene);
     if (root_node)
     {
         root_node->SetName(asset_root_.path.string());

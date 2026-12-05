@@ -6,6 +6,9 @@
 
 #include <functional>
 #include <future>
+#include <memory>
+#include <string>
+#include <vector>
 
 namespace sparkle
 {
@@ -32,7 +35,9 @@ public:
         return color_;
     }
 
-    void SetSkyMap(const std::string &file_path);
+    // encoded_data, when given, is the sky map file's content (e.g. read from inside a USDZ package), and
+    // file_path only names it
+    void SetSkyMap(const std::string &file_path, std::shared_ptr<const std::vector<char>> encoded_data = nullptr);
 
     [[nodiscard]] bool HasSkyMap() const
     {
@@ -45,12 +50,19 @@ public:
         return sky_map_path_;
     }
 
+    // the encoded_data passed to SetSkyMap. null for a sky map read from its file.
+    [[nodiscard]] const std::shared_ptr<const std::vector<char>> &GetSkyMapData() const
+    {
+        return sky_map_data_;
+    }
+
     // identity of the fp16 master sky cube artifact: shared pool content that family
     // transcodes derive from; it does not ship in target images
     [[nodiscard]] static CookArtifactKey MasterCookKey(const std::string &sky_map_path);
 
     // build-time master cook (store hit or cook now). empty payload on failure
-    [[nodiscard]] static CookResult CookMasterPayload(const std::string &sky_map_path);
+    [[nodiscard]] static CookResult CookMasterPayload(const std::string &sky_map_path,
+                                                      const std::shared_ptr<const std::vector<char>> &encoded_data);
 
     // the cube map a sky payload carries (fp16 master or family transcode). null on a bad payload
     [[nodiscard]] static std::shared_ptr<Image2DCube> MakeCubeFromPayload(const std::vector<char> &payload,
@@ -101,6 +113,8 @@ private:
     Vector3 color_ = Vector3(0.5f, 0.7f, 1.0f);
 
     std::string sky_map_path_;
+
+    std::shared_ptr<const std::vector<char>> sky_map_data_;
 
     std::shared_ptr<Image2DCube> cube_map_;
 

@@ -264,7 +264,7 @@ int RunCookPipeline(const std::vector<std::string> &targets, const std::string &
                 // from them after the run so mixed-family target sets ship the format each
                 // target can sample
                 const auto sky_map_path = sky_light->GetSkyMapPath();
-                auto master = SkyLight::CookMasterPayload(sky_map_path);
+                auto master = SkyLight::CookMasterPayload(sky_map_path, sky_light->GetSkyMapData());
                 auto cube = master.HasPayload() && master.source_hash
                                 ? SkyLight::MakeCubeFromPayload(master.payload, sky_map_path)
                                 : nullptr;
