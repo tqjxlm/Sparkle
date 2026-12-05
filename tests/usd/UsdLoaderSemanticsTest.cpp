@@ -64,8 +64,8 @@ public:
                 return Result::Pending;
             }
 
-            const bool success =
-                VerifyTextures(app.GetScene()) && VerifyLights(app.GetScene()) && VerifyMeshes(app.GetScene());
+            const bool success = VerifyTextures(app.GetScene()) && VerifyLights(app.GetScene()) &&
+                                 VerifyMeshes(app.GetScene()) && VerifyNonGeometryPrimsSkipped(app.GetScene());
             CleanupFixtures();
             if (!success)
             {
@@ -221,6 +221,23 @@ def Xform "Root"
         uniform token subdivisionScheme = "none"
     }
 
+    def Mesh "FacetedQuad" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        rel material:binding = </Root/Materials/PlainMaterial>
+        normal3f[] normals = [(0, 0, 1)] (
+            interpolation = "uniform"
+        )
+        point3f[] points = [(4, 0, 0), (5, 0, 0), (5, 1, 0), (4, 1, 0)]
+        texCoord2f[] primvars:st = [(0, 0), (1, 0), (1, 1), (0, 1)] (
+            interpolation = "faceVarying"
+        )
+        uniform token subdivisionScheme = "none"
+    }
+
     def Scope "Materials"
     {
         def Material "TestMaterial"
@@ -346,7 +363,44 @@ def Xform "Root"
         success &= Expect(untextured_mesh.uvs.empty(), "preserved missing UVs");
         success &= Expect(untextured_mesh.tangents.size() == untextured_mesh.vertices.size(),
                           "generated tangents for untextured mesh");
+        success &= VerifyFacetedQuad(scene);
         return success;
+    }
+
+    // a quad with uniform normals and face-varying UVs expands to one vertex per triangle corner
+    static bool VerifyFacetedQuad(Scene *scene)
+    {
+        const auto *primitive = FindMeshPrimitive(scene, "FacetedQuad");
+        if (!Expect(primitive != nullptr, "loaded mesh with uniform and face-varying attributes"))
+        {
+            return false;
+        }
+
+        const auto &mesh = *primitive->GetMeshResource();
+        bool success = Expect(mesh.Validate(), "expanded mesh is valid");
+        success &= Expect(mesh.vertices.size() == 6 && mesh.uvs.size() == 6, "expanded to one vertex per corner");
+        if (mesh.vertices.size() != 6 || mesh.uvs.size() != 6)
+        {
+            return false;
+        }
+
+        bool attributes_follow_corners = true;
+        for (size_t i = 0; i < mesh.vertices.size(); i++)
+        {
+            const Vector2 expected_uv(mesh.vertices[i].x() - 4.f, mesh.vertices[i].y());
+            attributes_follow_corners &= (mesh.normals[i] - Vector3(0.f, 0.f, 1.f)).norm() < 1e-5f;
+            attributes_follow_corners &= (mesh.uvs[i] - expected_uv).norm() < 1e-5f;
+        }
+        success &= Expect(attributes_follow_corners, "uniform normals and face-varying UVs follow their corners");
+        return success;
+    }
+
+    static bool VerifyNonGeometryPrimsSkipped(Scene *scene)
+    {
+        bool has_material_node = false;
+        scene->GetRootNode()->Traverse(
+            [&has_material_node](SceneNode *node) { has_material_node |= node->GetName() == "TestMaterial"; });
+        return Expect(!has_material_node, "material prims do not become scene nodes");
     }
 
     static bool VerifyLights(Scene *scene)

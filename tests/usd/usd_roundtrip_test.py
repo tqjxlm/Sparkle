@@ -1,9 +1,9 @@
 """USD round-trip functional test.
 
 Runs the app with --test_case usd_round_trip, which renders the current scene (built procedurally
-by the test case unless --scene is given), exports it to USD, loads the exported file back and
-renders it again. The original render must match the static-render ground truth (a
-self-comparison alone would pass if both renders broke the same way, e.g. all black), and the
+by the test case unless --scene is given), exports it to every USD format, loads each exported file
+back and renders it again. The original render must match the static-render ground truth (a
+self-comparison alone would pass if both renders broke the same way, e.g. all black), and every
 reimported render must match the original.
 """
 
@@ -21,7 +21,8 @@ import render_test_support  # noqa: E402
 import static_render_reference  # noqa: E402
 
 ORIGINAL_NAME = "usd_round_trip_original.png"
-REIMPORTED_NAME = "usd_round_trip_reimported.png"
+# one per format exported by UsdRoundTripTest::ExportedSceneFormats
+REIMPORTED_NAMES = {fmt: f"usd_round_trip_reimported_{fmt}.png" for fmt in ("usda", "usdc")}
 
 # self-comparison in the same run and configuration, so the noise floor is near zero. mean FLIP
 # dilutes localized errors (a small broken region barely moves it), so the threshold must stay tight.
@@ -63,16 +64,13 @@ def build_and_run(args, other_args):
         sys.exit(1)
 
 
-def find_screenshots(framework):
-    screenshot_dir = render_test_support.get_screenshot_dir(framework)
-    paths = [os.path.join(screenshot_dir, name)
-             for name in (ORIGINAL_NAME, REIMPORTED_NAME)]
-    for path in paths:
-        if not os.path.isfile(path):
-            print(f"Screenshot not found: {path}", flush=True)
-            sys.exit(1)
-        print(f"Found screenshot: {path}", flush=True)
-    return paths
+def find_screenshot(screenshot_dir, name):
+    path = os.path.join(screenshot_dir, name)
+    if not os.path.isfile(path):
+        print(f"Screenshot not found: {path}", flush=True)
+        sys.exit(1)
+    print(f"Found screenshot: {path}", flush=True)
+    return path
 
 
 def main():
@@ -84,7 +82,9 @@ def main():
     else:
         print("Skipping app run, using existing screenshots.")
 
-    original, reimported = find_screenshots(args.framework)
+    screenshot_dir = render_test_support.get_screenshot_dir(args.framework)
+    original = find_screenshot(screenshot_dir, ORIGINAL_NAME)
+    reimported = {fmt: find_screenshot(screenshot_dir, name) for fmt, name in REIMPORTED_NAMES.items()}
 
     if args.scene:
         print(f"No ground truth for custom scene {args.scene}, skipping ground truth check.", flush=True)
@@ -98,13 +98,18 @@ def main():
                   f"{gt_flip:.4f} > {static_render_reference.FLIP_THRESHOLD}")
             return 1
 
-    round_trip_flip = render_test_support.compare_images(original, reimported)
-    if round_trip_flip <= FLIP_THRESHOLD:
-        print("PASS", flush=True)
-        return 0
+    failed = False
+    for fmt, path in reimported.items():
+        round_trip_flip = render_test_support.compare_images(original, path)
+        if round_trip_flip > FLIP_THRESHOLD:
+            print(f"FAIL: original vs {fmt} reimported mean FLIP error {round_trip_flip:.4f} > {FLIP_THRESHOLD}")
+            failed = True
 
-    print(f"FAIL: original vs reimported mean FLIP error {round_trip_flip:.4f} > {FLIP_THRESHOLD}")
-    return 1
+    if failed:
+        return 1
+
+    print("PASS", flush=True)
+    return 0
 
 
 if __name__ == "__main__":

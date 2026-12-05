@@ -120,8 +120,6 @@ static void WriteImageData(void *context, void *data, int size)
 
 bool Image2D::LoadFromFile(const std::string &file_path)
 {
-    std::filesystem::path fs_file_path(file_path);
-
     auto *file_manager = FileManager::GetNativeFileManager();
 
     // try two locations: packed folder and generated folder
@@ -136,6 +134,23 @@ bool Image2D::LoadFromFile(const std::string &file_path)
         }
     }
 
+    return Decode(data, file_path);
+}
+
+bool Image2D::LoadFromFile(const Path &file_path)
+{
+    auto data = FileManager::GetNativeFileManager()->Read(file_path);
+    if (data.empty())
+    {
+        Log(Error, "failed to read image file {}", file_path.path.string());
+        return false;
+    }
+
+    return Decode(data, file_path.path.string());
+}
+
+bool Image2D::Decode(const std::vector<char> &data, const std::string &file_path)
+{
     if (data.size() > static_cast<size_t>(std::numeric_limits<int>::max()))
     {
         Log(Error, "image file is too large to decode: {}", file_path);
@@ -197,7 +212,7 @@ bool Image2D::LoadFromFile(const std::string &file_path)
         std::memcpy(decoded_image.pixels_.data(), loaded_pixels.get(), decoded_image.GetStorageSize());
     }
 
-    decoded_image.name_ = fs_file_path.filename().string();
+    decoded_image.name_ = std::filesystem::path(file_path).filename().string();
     *this = std::move(decoded_image);
 
     return true;

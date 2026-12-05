@@ -49,9 +49,6 @@
 [submodule "thirdparty/hash-library"]
 	path = thirdparty/hash-library
 	url = https://github.com/lazy-eggplant/hash-library.git
-[submodule "thirdparty/tinyusdz"]
-	path = thirdparty/tinyusdz
-	url = https://github.com/lighttransport/tinyusdz.git
 [submodule "thirdparty/IconFontCppHeaders"]
 	path = thirdparty/IconFontCppHeaders
 	url = https://github.com/juliettef/IconFontCppHeaders.git
@@ -79,3 +76,6 @@
 [submodule "thirdparty/elkjs"]
 	path = thirdparty/elkjs
 	url = https://github.com/kieler/elkjs.git
+[submodule "thirdparty/lightusd"]
+	path = thirdparty/lightusd
+	url = https://github.com/lighttransport/lightusd.git
