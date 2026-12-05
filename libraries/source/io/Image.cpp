@@ -134,7 +134,7 @@ bool Image2D::LoadFromFile(const std::string &file_path)
         }
     }
 
-    return Decode(data, file_path);
+    return LoadFromMemory(data, file_path);
 }
 
 bool Image2D::LoadFromFile(const Path &file_path)
@@ -146,10 +146,10 @@ bool Image2D::LoadFromFile(const Path &file_path)
         return false;
     }
 
-    return Decode(data, file_path.path.string());
+    return LoadFromMemory(data, file_path.path.string());
 }
 
-bool Image2D::Decode(const std::vector<char> &data, const std::string &file_path)
+bool Image2D::LoadFromMemory(std::span<const char> data, const std::string &file_path)
 {
     if (data.size() > static_cast<size_t>(std::numeric_limits<int>::max()))
     {
@@ -235,9 +235,28 @@ uint32_t Image2D::GetContentHash() const
 
 bool Image2D::WriteToFile(const Path &file_path) const
 {
+    const auto buffer = Encode();
+    if (buffer.empty())
+    {
+        return false;
+    }
+
+    auto saved_path = FileManager::GetNativeFileManager()->Write(file_path, buffer);
+    if (saved_path.empty())
+    {
+        Log(Error, "Failed to save image {}", file_path.path.string());
+        return false;
+    }
+
+    Log(Info, "Image saved to {}", saved_path);
+    return true;
+}
+
+std::vector<char> Image2D::Encode() const
+{
     if (IsCompressedFormat(pixel_format_))
     {
-        return EnsureDecoded().WriteToFile(file_path);
+        return EnsureDecoded().Encode();
     }
 
     std::vector<char> buffer;
@@ -273,19 +292,11 @@ bool Image2D::WriteToFile(const Path &file_path) const
 
     if (encode_success == 0)
     {
-        Log(Error, "Failed to encode image {}", file_path.path.string());
-        return false;
+        Log(Error, "Failed to encode image {}", name_);
+        return {};
     }
 
-    auto saved_path = FileManager::GetNativeFileManager()->Write(file_path, buffer);
-    if (saved_path.empty())
-    {
-        Log(Error, "Failed to save image {}", file_path.path.string());
-        return false;
-    }
-
-    Log(Info, "Image saved to {}", saved_path);
-    return true;
+    return buffer;
 }
 
 bool Image2D::CopyFrom(const Image2D &other)

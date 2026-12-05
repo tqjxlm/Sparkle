@@ -43,7 +43,6 @@ Each item waits for its first user or for a profile that justifies it.
 
 ## IO
 
-* [ ] USD export: `.usdz` output, which needs `USDLoader` to read textures and the sky map from inside the package
 * [ ] external data loader interface
 
 ## Cook

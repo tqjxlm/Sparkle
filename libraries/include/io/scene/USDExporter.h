@@ -12,9 +12,10 @@ class USDExporter
 {
 public:
     // Writes the whole scene (nodes, meshes, materials, lights, camera) to output_file.
-    // Textures and other binary assets are written to a "textures" directory next to it.
+    // Its extension selects the format: ".usda" (text), ".usdc" (binary) or ".usdz" (a package holding a
+    // .usdc layer and its assets). Textures and other binary assets go into the package for ".usdz", and
+    // into a "textures" directory next to output_file otherwise.
     // output_file must be writable (PathType::Internal or PathType::External).
-    // Its extension selects the format: ".usda" (text) or ".usdc" (binary).
     static bool Export(Scene *scene, const Path &output_file);
 };
 } // namespace sparkle

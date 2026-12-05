@@ -193,6 +193,15 @@ CookJobResult SkyLightCookJob::Execute()
     return CookJobResult::Success(std::move(payload));
 }
 
+std::shared_ptr<Image2D> LoadSkyMap(const std::string &sky_map_path,
+                                    const std::shared_ptr<const std::vector<char>> &encoded_data)
+{
+    auto sky_map = std::make_shared<Image2D>();
+    const bool loaded =
+        encoded_data ? sky_map->LoadFromMemory(*encoded_data, sky_map_path) : sky_map->LoadFromFile(sky_map_path);
+    return loaded ? sky_map : nullptr;
+}
+
 struct SkyPayloadView
 {
     PixelFormat format;
@@ -269,12 +278,13 @@ CookArtifactKey SkyLight::MasterCookKey(const std::string &sky_map_path)
             .source_hash = std::nullopt};
 }
 
-CookResult SkyLight::CookMasterPayload(const std::string &sky_map_path)
+CookResult SkyLight::CookMasterPayload(const std::string &sky_map_path,
+                                       const std::shared_ptr<const std::vector<char>> &encoded_data)
 {
     const auto key = MasterCookKey(sky_map_path);
-    return Cooker::CookNow(key, [&sky_map_path, &key]() -> std::shared_ptr<CookJob> {
-        auto sky_map = std::make_shared<Image2D>();
-        if (!sky_map->LoadFromFile(sky_map_path))
+    return Cooker::CookNow(key, [&sky_map_path, &encoded_data, &key]() -> std::shared_ptr<CookJob> {
+        auto sky_map = LoadSkyMap(sky_map_path, encoded_data);
+        if (!sky_map)
         {
             return nullptr;
         }
@@ -294,10 +304,11 @@ std::shared_ptr<Image2DCube> SkyLight::MakeCubeFromPayload(const std::vector<cha
     return MakeCubeFromFaces(view->faces, view->format, MasterCookKey(sky_map_path).source_name + "_CubeMap");
 }
 
-void SkyLight::SetSkyMap(const std::string &file_path)
+void SkyLight::SetSkyMap(const std::string &file_path, std::shared_ptr<const std::vector<char>> encoded_data)
 {
     cook_handle_.reset();
     sky_map_path_ = file_path;
+    sky_map_data_ = std::move(encoded_data);
 
     if (file_path.empty())
     {
@@ -378,15 +389,16 @@ void SkyLight::ProbeArtifact(const CookArtifactKey &key, const SkyCookFinish &fi
 void SkyLight::RequestMasterCook(const SkyCookFinish &finish)
 {
     const auto source_path = sky_map_path_;
+    const auto source_data = sky_map_data_;
     const auto master_key = MasterCookKey(source_path);
     const auto source_name = master_key.source_name;
 
     auto delivery_started = std::make_shared<std::atomic<bool>>(false);
     cook_handle_ = std::make_unique<CookHandle>(Cooker::Request(
         master_key,
-        [source_path, source_name]() -> std::shared_ptr<CookJob> {
-            auto sky_map = std::make_shared<Image2D>();
-            if (!sky_map->LoadFromFile(source_path))
+        [source_path, source_data, source_name]() -> std::shared_ptr<CookJob> {
+            auto sky_map = LoadSkyMap(source_path, source_data);
+            if (!sky_map)
             {
                 return nullptr;
             }
