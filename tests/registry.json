@@ -358,6 +358,11 @@
         "description": "glTF primitive assembly: triangle fans and strips, non-indexed geometry, double-precision positions and the default material."
     },
     {
+        "name": "gltf_semantics",
+        "test_case": "gltf_semantics",
+        "description": "glTF scene semantics from .gltf and .glb: material factors, the y-up conversion, node hierarchies and matrices, and meshes shared across nodes."
+    },
+    {
         "name": "input_injection",
         "test_case": "input_injection",
         "description": "Synthetic mouse and touch sequences through InputManager::Push."

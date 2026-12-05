@@ -13,7 +13,9 @@
 #include "scene/component/light/SkyLight.h"
 #include "scene/component/primitive/MeshPrimitive.h"
 #include "scene/material/Material.h"
+#include "scene/material/MaterialManager.h"
 
+#include <algorithm>
 #include <string_view>
 
 namespace sparkle
@@ -65,17 +67,32 @@ public:
             }
 
             const bool success = VerifyTextures(app.GetScene()) && VerifyLights(app.GetScene()) &&
-                                 VerifyMeshes(app.GetScene()) && VerifyNonGeometryPrimsSkipped(app.GetScene());
-            CleanupFixtures();
+                                 VerifyMeshes(app.GetScene()) && VerifyMaterials(app.GetScene()) &&
+                                 VerifyNonGeometryPrimsSkipped(app.GetScene());
             if (!success)
             {
+                CleanupFixtures();
                 return Result::Fail;
             }
 
+            load_task_ = SceneManager::LoadScene(&y_up_scene_, YUpScenePath, false, false);
+            stage_ = Stage::WaitForYUpScene;
+            return Result::Pending;
+        }
+
+        case Stage::WaitForYUpScene:
+            if (!load_task_->IsReady() || y_up_scene_.HasPendingAsyncTasks())
+            {
+                return Result::Pending;
+            }
+            CleanupFixtures();
+            if (!load_task_->Get() || !y_up_scene_.DidAsyncTasksSucceed() || !VerifyStageConventions())
+            {
+                return BeginFinalization(false, false);
+            }
             load_task_ = SceneManager::LoadScene(&nested_scene_a_, NestedSceneAPath, false, false);
             stage_ = Stage::WaitForNestedSceneA;
             return Result::Pending;
-        }
 
         case Stage::WaitForNestedSceneA:
             if (!load_task_->IsReady() || nested_scene_a_.HasPendingAsyncTasks())
@@ -152,6 +169,7 @@ private:
         WaitForRenderBarrier,
         WaitForScene,
         WaitForLoadedRenderBarrier,
+        WaitForYUpScene,
         WaitForNestedSceneA,
         WaitForNestedSceneB,
         WaitForGltfScene,
@@ -238,6 +256,41 @@ def Xform "Root"
         uniform token subdivisionScheme = "none"
     }
 
+    def Mesh "UnboundTriangle"
+    {
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1)] (
+            interpolation = "vertex"
+        )
+        point3f[] points = [(6, 0, 0), (7, 0, 0), (6, 1, 0)]
+        uniform token subdivisionScheme = "none"
+    }
+
+    def Mesh "SubsetStrip" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        int[] faceVertexCounts = [3, 3, 3]
+        int[] faceVertexIndices = [0, 1, 2, 2, 1, 3, 2, 3, 4]
+        rel material:binding = </Root/Materials/PlainMaterial>
+        normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1)] (
+            interpolation = "vertex"
+        )
+        point3f[] points = [(8, 0, 0), (9, 0, 0), (8, 1, 0), (9, 1, 0), (8, 2, 0)]
+        uniform token subdivisionScheme = "none"
+
+        def GeomSubset "Highlighted" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token elementType = "face"
+            uniform token familyName = "materialBind"
+            int[] indices = [0, 2]
+            rel material:binding = </Root/Materials/HighlightMaterial>
+        }
+    }
+
     def Scope "Materials"
     {
         def Material "TestMaterial"
@@ -295,12 +348,68 @@ def Xform "Root"
                 token outputs:surface
             }
         }
+
+        def Material "HighlightMaterial"
+        {
+            token outputs:surface.connect = </Root/Materials/HighlightMaterial/Surface.outputs:surface>
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.8, 0.1, 0.1)
+                float inputs:metallic = 0
+                float inputs:roughness = 1
+                token outputs:surface
+            }
+        }
+    }
+}
+)USD";
+
+        // a stage in centimeters with y up: the root moves 1 m up, and the triangle spans 1 m along x and z. the
+        // transformed triangle doubles along z and moves 2 m along x under its own transform.
+        const std::string_view y_up_scene_data = R"USD(#usda 1.0
+(
+    defaultPrim = "Root"
+    metersPerUnit = 0.01
+    upAxis = "Y"
+)
+
+def Xform "Root"
+{
+    double3 xformOp:translate = (0, 100, 0)
+    uniform token[] xformOpOrder = ["xformOp:translate"]
+
+    def Mesh "YUpTriangle"
+    {
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        normal3f[] normals = [(0, 1, 0), (0, 1, 0), (0, 1, 0)] (
+            interpolation = "vertex"
+        )
+        point3f[] points = [(0, 0, 0), (100, 0, 0), (0, 0, 100)]
+        uniform token subdivisionScheme = "none"
+    }
+
+    def Mesh "TransformedTriangle"
+    {
+        double3 xformOp:translate = (200, 0, 0)
+        float3 xformOp:scale = (1, 1, 2)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        normal3f[] normals = [(0, 1, 0), (0, 1, 0), (0, 1, 0)] (
+            interpolation = "vertex"
+        )
+        point3f[] points = [(0, 0, 0), (100, 0, 0), (0, 0, 100)]
+        uniform token subdivisionScheme = "none"
     }
 }
 )USD";
 
         auto *file_manager = FileManager::GetNativeFileManager();
         success &= !file_manager->Write(ScenePath, scene_data.data(), scene_data.size()).empty();
+        success &= !file_manager->Write(YUpScenePath, y_up_scene_data.data(), y_up_scene_data.size()).empty();
         return success;
     }
 
@@ -392,6 +501,91 @@ def Xform "Root"
             attributes_follow_corners &= (mesh.uvs[i] - expected_uv).norm() < 1e-5f;
         }
         success &= Expect(attributes_follow_corners, "uniform normals and face-varying UVs follow their corners");
+        return success;
+    }
+
+    static bool VerifyMaterials(Scene *scene)
+    {
+        const auto *untextured = FindMeshPrimitive(scene, "UntexturedTriangle");
+        const auto *faceted = FindMeshPrimitive(scene, "FacetedQuad");
+        const auto *unbound = FindMeshPrimitive(scene, "UnboundTriangle");
+        const auto *subset_rest = FindMeshPrimitive(scene, "SubsetStrip");
+        const auto *subset = FindMeshPrimitive(scene, "SubsetStrip_Highlighted");
+
+        bool success = Expect(unbound != nullptr, "loaded a mesh without a material binding");
+        success &= Expect(subset_rest != nullptr && subset != nullptr, "split a GeomSubset-bound mesh in two");
+        if (!success || !untextured || !faceted)
+        {
+            return false;
+        }
+
+        success &= Expect(unbound->GetMaterial() == MaterialManager::Instance().GetDefaultMaterial().get(),
+                          "an unbound mesh uses the default material");
+        success &= Expect(untextured->GetMaterial() == faceted->GetMaterial() &&
+                              subset_rest->GetMaterial() == faceted->GetMaterial(),
+                          "meshes bound to one USD material share one material");
+
+        const auto &rest_mesh = *subset_rest->GetMeshResource();
+        const auto &subset_mesh = *subset->GetMeshResource();
+        success &= Expect(rest_mesh.Validate() && rest_mesh.GetNumIndices() == 3 && rest_mesh.GetNumVertices() == 3,
+                          "the faces outside every subset keep only their own vertices");
+        success &=
+            Expect(subset_mesh.Validate() && subset_mesh.GetNumIndices() == 6 && subset_mesh.GetNumVertices() == 5,
+                   "a subset holds its faces, also when they are not contiguous");
+        success &= Expect(subset->GetMaterial() != nullptr && subset->GetMaterial() != faceted->GetMaterial() &&
+                              subset->GetMaterial()->GetRawMaterial().name == "HighlightMaterial",
+                          "a subset uses its own material binding");
+        success &= Expect(subset->GetNode() == subset_rest->GetNode(), "the split primitives stay on one node");
+        return success;
+    }
+
+    // world = (0.01 * rotate +90 degrees around x) * translate(0, 100, 0) * local
+    bool VerifyStageConventions()
+    {
+        auto *primitive = FindMeshPrimitive(&y_up_scene_, "YUpTriangle");
+        if (!Expect(primitive != nullptr, "loaded the y-up stage"))
+        {
+            return false;
+        }
+
+        const auto &transform = primitive->GetTransform();
+        const auto &vertices = primitive->GetMeshResource()->vertices;
+        const bool converted = vertices.size() == 3 &&
+                               transform.TransformPoint(vertices[0]).isApprox(Vector3(0.f, 0.f, 1.f), 1e-4f) &&
+                               transform.TransformPoint(vertices[1]).isApprox(Vector3(1.f, 0.f, 1.f), 1e-4f) &&
+                               transform.TransformPoint(vertices[2]).isApprox(Vector3(0.f, -1.f, 1.f), 1e-4f);
+
+        bool success = Expect(converted, "a y-up stage in centimeters loads z-up in meters");
+        success &= Expect(primitive->GetMaterial() == MaterialManager::Instance().GetDefaultMaterial().get(),
+                          "an unbound mesh in a converted stage uses the default material");
+        success &= VerifyMeshTransform(*primitive->GetNode());
+        return success;
+    }
+
+    // world = (0.01 * rotate +90 degrees around x) * translate(0, 100, 0) * mesh transform * local, where the mesh
+    // transform is translate(200, 0, 0) * scale(1, 1, 2)
+    bool VerifyMeshTransform(const SceneNode &parent)
+    {
+        auto *primitive = FindMeshPrimitive(&y_up_scene_, "TransformedTriangle");
+        if (!Expect(primitive != nullptr, "loaded a mesh with its own transform"))
+        {
+            return false;
+        }
+
+        const auto &transform = primitive->GetTransform();
+        const auto &vertices = primitive->GetMeshResource()->vertices;
+        const bool transformed = vertices.size() == 3 &&
+                                 transform.TransformPoint(vertices[0]).isApprox(Vector3(2.f, 0.f, 1.f), 1e-4f) &&
+                                 transform.TransformPoint(vertices[1]).isApprox(Vector3(3.f, 0.f, 1.f), 1e-4f) &&
+                                 transform.TransformPoint(vertices[2]).isApprox(Vector3(2.f, -2.f, 1.f), 1e-4f);
+
+        bool success = Expect(transformed, "a mesh prim's own transform applies under its parent's");
+        success &= Expect(std::ranges::any_of(parent.GetChildren(),
+                                              [primitive](const auto &child) {
+                                                  return child.get() == primitive->GetNode() &&
+                                                         child->GetName() == "TransformedTriangle";
+                                              }),
+                          "a mesh prim with its own transform gets a child node named after it");
         return success;
     }
 
@@ -488,6 +682,7 @@ def Xform "Root"
         gltf_scene_.Cleanup();
         nested_scene_b_.Cleanup();
         nested_scene_a_.Cleanup();
+        y_up_scene_.Cleanup();
     }
 
     Result BeginFinalization(bool success, bool verify_gltf)
@@ -515,7 +710,7 @@ def Xform "Root"
     static void CleanupFixtures()
     {
         auto *file_manager = FileManager::GetNativeFileManager();
-        for (const auto &path : {ScenePath, SrgbTexturePath, LinearTexturePath})
+        for (const auto &path : {ScenePath, YUpScenePath, SrgbTexturePath, LinearTexturePath})
         {
             if (file_manager->Exists(path))
             {
@@ -525,6 +720,7 @@ def Xform "Root"
     }
 
     static inline const Path ScenePath = Path::Internal("tests/usd_loader_semantics/scene.usda");
+    static inline const Path YUpScenePath = Path::Internal("tests/usd_loader_semantics/y_up.usda");
     static inline const Path SrgbTexturePath = Path::Internal("tests/usd_loader_semantics/srgb.png");
     static inline const Path LinearTexturePath = Path::Internal("tests/usd_loader_semantics/linear.png");
     static inline const Path NestedSceneAPath = Path::Resource("tests/nested/a/scene.usda");
@@ -539,6 +735,7 @@ def Xform "Root"
     std::shared_ptr<TaskFuture<bool>> load_task_;
     bool final_success_ = false;
     bool verify_gltf_ = false;
+    Scene y_up_scene_;
     Scene nested_scene_a_;
     Scene nested_scene_b_;
     Scene gltf_scene_;

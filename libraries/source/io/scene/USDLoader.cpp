@@ -19,12 +19,14 @@
 #include <array>
 #include <cmath>
 #include <filesystem>
+#include <limits>
 #include <load-usd.hh>
 #include <reader/usdz-reader.hh>
 #include <span>
 #include <stage/stage.hh>
 #include <tydra/render-converter.hh>
 #include <unordered_map>
+#include <utility>
 
 namespace sparkle
 {
@@ -64,6 +66,8 @@ struct USDLoaderContext
     const lightusd::USDZReader *package;
     // decoded once per tydra image, keyed by image id
     std::unordered_map<int32_t, std::shared_ptr<const Image2D>> &decoded_images;
+    // created once per tydra material, keyed by material id
+    std::unordered_map<int32_t, std::shared_ptr<Material>> &materials;
 };
 
 // the original scene object name, kept by USDExporter as displayName metadata
@@ -120,7 +124,7 @@ static std::shared_ptr<CameraComponent> LoadCamera(const tydra::SceneNode &node,
     // the schema fallback is 0, which means no focus distance. fall back to our default.
     if (render_camera->focus_distance > 0.f)
     {
-        attribute.focus_distance = render_camera->focus_distance;
+        attribute.focus_distance = render_camera->focus_distance * ctx.render_scene.meters_per_unit;
     }
 
     return std::make_shared<OrbitCameraComponent>(attribute);
@@ -245,6 +249,20 @@ static bool CanShareVertices(tydra::Interpolation interpolation)
     return IsPerPoint(interpolation) || interpolation == tydra::Interpolation::Constant;
 }
 
+static void UpdateBounds(Mesh &mesh)
+{
+    Vector3 p_min = mesh.vertices[0];
+    Vector3 p_max = mesh.vertices[0];
+    for (const auto &v : mesh.vertices)
+    {
+        p_min = p_min.cwiseMin(v);
+        p_max = p_max.cwiseMax(v);
+    }
+
+    mesh.center = (p_max + p_min) * 0.5f;
+    mesh.extent = (p_max - p_min) * 0.5f;
+}
+
 // tydra keeps every attribute in its authored interpolation and triangulates the topology. per-point and
 // constant attributes share the points' vertices; any uniform or face-varying attribute expands the mesh to
 // one vertex per triangle corner.
@@ -337,16 +355,7 @@ static std::shared_ptr<Mesh> LoadMeshData(const tydra::SceneNode &node, const ty
         }
     }
 
-    Vector3 p_min = mesh->vertices[0];
-    Vector3 p_max = mesh->vertices[0];
-    for (const auto &v : mesh->vertices)
-    {
-        p_min = p_min.cwiseMin(v);
-        p_max = p_max.cwiseMax(v);
-    }
-
-    mesh->center = (p_max + p_min) * 0.5f;
-    mesh->extent = (p_max - p_min) * 0.5f;
+    UpdateBounds(*mesh);
 
     if (mesh->tangents.empty())
     {
@@ -364,30 +373,8 @@ static std::shared_ptr<Mesh> LoadMeshData(const tydra::SceneNode &node, const ty
     return mesh;
 }
 
-static std::shared_ptr<MeshPrimitive> LoadMesh(const tydra::SceneNode &node, const USDLoaderContext &ctx)
+static std::shared_ptr<Material> LoadMaterial(const tydra::RenderMaterial &render_material, const USDLoaderContext &ctx)
 {
-    const auto *render_mesh = GetNodeData(node, ctx.render_scene.meshes);
-    if (!render_mesh)
-    {
-        return nullptr;
-    }
-
-    if (render_mesh->material_id < 0)
-    {
-        Log(Warn, "USDLoader: Mesh {} does not have material. Skipped.", node.prim_path);
-        return nullptr;
-    }
-
-    auto mesh = LoadMeshData(node, *render_mesh);
-    if (!mesh)
-    {
-        return nullptr;
-    }
-
-    const auto &render_material = ctx.render_scene.materials[static_cast<size_t>(render_mesh->material_id)];
-
-    auto mesh_primitive = std::make_shared<MeshPrimitive>(mesh);
-
     auto &material_manager = MaterialManager::Instance();
 
     MaterialResource material_resource;
@@ -452,21 +439,150 @@ static std::shared_ptr<MeshPrimitive> LoadMesh(const tydra::SceneNode &node, con
 
     material_resource.name = GetDisplayName(ctx, render_material.prim_path, render_material.name);
 
-    std::shared_ptr<Material> material;
     if (is_dieletric)
     {
         material_resource.eta = render_material.preview_surface->ior.as_float();
-        material = material_manager.CreateMaterial<DieletricMaterial>(material_resource);
+        return material_manager.CreateMaterial<DieletricMaterial>(material_resource);
     }
-    else
+
+    material_resource.eta = 0;
+    return material_manager.CreateMaterial<PbrMaterial>(material_resource);
+}
+
+// meshes bound to the same USD material share one material. an unbound mesh gets the default material.
+static std::shared_ptr<Material> GetMaterial(int32_t material_id, const USDLoaderContext &ctx)
+{
+    if (material_id < 0)
     {
-        material_resource.eta = 0;
-        material = material_manager.CreateMaterial<PbrMaterial>(material_resource);
+        return MaterialManager::Instance().GetDefaultMaterial();
     }
 
-    mesh_primitive->SetMaterial(material);
+    if (auto it = ctx.materials.find(material_id); it != ctx.materials.end())
+    {
+        return it->second;
+    }
 
+    auto material = LoadMaterial(ctx.render_scene.materials[static_cast<size_t>(material_id)], ctx);
+    ctx.materials.emplace(material_id, material);
+    return material;
+}
+
+// the triangles of mesh whose group is the given one, with only the vertices they use. null if there are none.
+static std::shared_ptr<Mesh> ExtractTriangles(const Mesh &mesh, const std::vector<int32_t> &triangle_groups,
+                                              int32_t group, std::string name)
+{
+    auto group_mesh = std::make_shared<Mesh>();
+    group_mesh->name = std::move(name);
+
+    constexpr auto Unused = std::numeric_limits<unsigned>::max();
+    std::vector<unsigned> vertex_remap(mesh.vertices.size(), Unused);
+    for (size_t triangle = 0; triangle < triangle_groups.size(); triangle++)
+    {
+        if (triangle_groups[triangle] != group)
+        {
+            continue;
+        }
+
+        for (size_t corner = triangle * 3; corner < triangle * 3 + 3; corner++)
+        {
+            const auto vertex = mesh.indices[corner];
+            if (vertex_remap[vertex] == Unused)
+            {
+                vertex_remap[vertex] = group_mesh->GetNumVertices();
+                group_mesh->vertices.push_back(mesh.vertices[vertex]);
+                group_mesh->normals.push_back(mesh.normals[vertex]);
+                group_mesh->tangents.push_back(mesh.tangents[vertex]);
+                if (!mesh.uvs.empty())
+                {
+                    group_mesh->uvs.push_back(mesh.uvs[vertex]);
+                }
+            }
+            group_mesh->indices.push_back(vertex_remap[vertex]);
+        }
+    }
+
+    if (group_mesh->indices.empty())
+    {
+        return nullptr;
+    }
+
+    UpdateBounds(*group_mesh);
+    return group_mesh;
+}
+
+static std::shared_ptr<MeshPrimitive> CreateMeshPrimitive(std::shared_ptr<Mesh> mesh, int32_t material_id,
+                                                          const USDLoaderContext &ctx)
+{
+    auto mesh_primitive = std::make_shared<MeshPrimitive>(std::move(mesh));
+    mesh_primitive->SetMaterial(GetMaterial(material_id, ctx));
     return mesh_primitive;
+}
+
+// a mesh with GeomSubset material bindings splits into one primitive per subset, plus one with the mesh's own
+// binding for the triangles no subset holds
+static std::vector<std::shared_ptr<MeshPrimitive>> LoadMesh(const tydra::SceneNode &node, const USDLoaderContext &ctx)
+{
+    const auto *render_mesh = GetNodeData(node, ctx.render_scene.meshes);
+    if (!render_mesh)
+    {
+        return {};
+    }
+
+    auto mesh = LoadMeshData(node, *render_mesh);
+    if (!mesh)
+    {
+        return {};
+    }
+
+    const auto &subsets = render_mesh->material_subsets;
+    if (subsets.empty())
+    {
+        return {CreateMeshPrimitive(mesh, render_mesh->material_id, ctx)};
+    }
+
+    // subset ranges count triangles. a subset may span several ranges that share its name; the first range stands
+    // for the subset, and a triangle in several subsets belongs to the first.
+    constexpr int32_t NoSubset = -1;
+    std::vector<int32_t> triangle_groups(mesh->GetNumFaces(), NoSubset);
+    std::vector<int32_t> groups{NoSubset};
+    for (size_t i = 0; i < subsets.size(); i++)
+    {
+        const auto first = std::ranges::find(subsets, subsets[i].name, &tydra::RenderMesh::MaterialSubset::name);
+        const auto group = static_cast<int32_t>(first - subsets.begin());
+        if (std::cmp_equal(group, i))
+        {
+            groups.push_back(group);
+        }
+
+        const size_t end = std::min<size_t>(subsets[i].face_start + subsets[i].face_count, triangle_groups.size());
+        for (size_t triangle = subsets[i].face_start; triangle < end; triangle++)
+        {
+            if (triangle_groups[triangle] == NoSubset)
+            {
+                triangle_groups[triangle] = group;
+            }
+        }
+    }
+
+    std::vector<std::shared_ptr<MeshPrimitive>> primitives;
+    for (const auto group : groups)
+    {
+        std::string name = mesh->name;
+        int32_t material_id = render_mesh->material_id;
+        if (group != NoSubset)
+        {
+            const auto &subset = subsets[static_cast<size_t>(group)];
+            name = std::format("{}_{}", mesh->name, subset.name);
+            material_id = subset.material_id;
+        }
+
+        if (auto group_mesh = ExtractTriangles(*mesh, triangle_groups, group, std::move(name)))
+        {
+            primitives.emplace_back(CreateMeshPrimitive(std::move(group_mesh), material_id, ctx));
+        }
+    }
+
+    return primitives;
 }
 
 static const tydra::RenderLight *GetRenderLight(const tydra::SceneNode &node, const USDLoaderContext &ctx,
@@ -551,6 +667,32 @@ static bool IsGroupPrim(const USDLoaderContext &ctx, const tydra::SceneNode &nod
     return type_name.empty() || type_name == "Xform" || type_name == "Scope";
 }
 
+// a Mesh prim with its own transform gets a child node that carries it. USDExporter writes meshes without one, which
+// attach to their parent node.
+static void AttachMesh(SceneNode &parent, const tydra::SceneNode &node, const USDLoaderContext &ctx)
+{
+    const auto primitives = LoadMesh(node, ctx);
+    const Mat4x4 transform = MatrixCast(node.local_transform);
+
+    std::shared_ptr<SceneNode> mesh_node;
+    if (!primitives.empty() && transform != Mat4x4::Identity())
+    {
+        mesh_node = std::make_shared<SceneNode>(ctx.scene, GetDisplayName(ctx, node.prim_path, node.name));
+        mesh_node->SetTransform(transform);
+    }
+
+    auto &owner = mesh_node ? *mesh_node : parent;
+    for (const auto &primitive : primitives)
+    {
+        owner.AddComponent(primitive);
+    }
+
+    if (mesh_node)
+    {
+        parent.AddChild(mesh_node);
+    }
+}
+
 static std::shared_ptr<SceneNode> LoadNode(const tydra::SceneNode &node, const USDLoaderContext &ctx)
 {
     auto scene_node = std::make_shared<SceneNode>(ctx.scene, GetDisplayName(ctx, node.prim_path, node.name));
@@ -577,8 +719,8 @@ static std::shared_ptr<SceneNode> LoadNode(const tydra::SceneNode &node, const U
             }
             continue;
         case tydra::NodeType::Mesh:
-            component = LoadMesh(child, ctx);
-            break;
+            AttachMesh(*scene_node, child, ctx);
+            continue;
         case tydra::NodeType::Camera:
             component = LoadCamera(child, ctx);
             break;
@@ -600,6 +742,27 @@ static std::shared_ptr<SceneNode> LoadNode(const tydra::SceneNode &node, const U
     }
 
     return scene_node;
+}
+
+// the engine is z-up in meters, a stage declares its own up axis and unit
+static void ConvertStageConventions(SceneNode &root, const tydra::RenderScene &render_scene)
+{
+    const bool is_y_up = render_scene.up_axis == tydra::RenderScene::UpAxis::Y;
+    if (!is_y_up && utilities::NearlyEqual(render_scene.meters_per_unit, 1.f))
+    {
+        return;
+    }
+
+    Mat4x4 conversion = Mat4x4::Identity();
+    if (is_y_up)
+    {
+        conversion.topLeftCorner<3, 3>() =
+            Eigen::AngleAxis<Scalar>(utilities::ToRadian(90.0f), Right).toRotationMatrix();
+    }
+    conversion.topLeftCorner<3, 3>() *= render_scene.meters_per_unit;
+
+    const Mat4x4 root_transform = conversion * root.GetLocalTransform().GetMatrix();
+    root.SetTransform(root_transform);
 }
 
 static std::shared_ptr<SceneNode> LoadScene(const Path &asset_root, const lightusd::Stage &stage,
@@ -642,6 +805,7 @@ static std::shared_ptr<SceneNode> LoadScene(const Path &asset_root, const lightu
     }
 
     std::unordered_map<int32_t, std::shared_ptr<const Image2D>> decoded_images;
+    std::unordered_map<int32_t, std::shared_ptr<Material>> materials;
     USDLoaderContext ctx{
         .scene = scene,
         .asset_root = asset_root,
@@ -649,9 +813,13 @@ static std::shared_ptr<SceneNode> LoadScene(const Path &asset_root, const lightu
         .render_scene = render_scene,
         .package = package,
         .decoded_images = decoded_images,
+        .materials = materials,
     };
 
-    return LoadNode(render_scene.nodes[static_cast<size_t>(root_id)], ctx);
+    auto root_node = LoadNode(render_scene.nodes[static_cast<size_t>(root_id)], ctx);
+    ConvertStageConventions(*root_node, render_scene);
+
+    return root_node;
 }
 
 std::shared_ptr<SceneNode> USDLoader::Load(Scene *scene)
