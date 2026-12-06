@@ -4,6 +4,8 @@
 
 #include "rhi/RHIImage.h"
 
+#include <utility>
+
 namespace sparkle
 {
 class Image2DCube;
@@ -60,8 +62,18 @@ public:
 
     void SetData(const Vector3 &color)
     {
+        const auto has_sky_map = static_cast<uint32_t>(sky_map_raw_ != nullptr);
+        if (ubo_.color != color || ubo_.has_sky_map != has_sky_map)
+        {
+            data_dirty_ = true;
+        }
         ubo_.color = color;
-        ubo_.has_sky_map = static_cast<uint32_t>(sky_map_raw_ != nullptr);
+        ubo_.has_sky_map = has_sky_map;
+    }
+
+    [[nodiscard]] bool ConsumeDataDirty()
+    {
+        return std::exchange(data_dirty_, false);
     }
 
     [[nodiscard]] UniformBufferData GetRenderData() const
@@ -93,5 +105,6 @@ private:
 
     RHIResourceRef<RHIBuffer> sampling_table_;
     uint32_t sampling_resolution_ = 0;
+    bool data_dirty_ = false;
 };
 } // namespace sparkle
