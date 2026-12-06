@@ -86,6 +86,12 @@ public:
         return emission_changed_;
     }
 
+    // whether the active sky light or its parameters changed this frame
+    [[nodiscard]] bool HasSkyChangedThisFrame() const
+    {
+        return sky_changed_;
+    }
+
     RenderProxy *AddRenderProxy(std::unique_ptr<RenderProxy> &&proxy);
 
     void RemoveRenderProxy(RenderProxy *proxy);
@@ -100,10 +106,7 @@ public:
     // the material takes the parameters of material_resource
     void UpdateMaterial(MaterialRenderProxy *material, const MaterialResource &material_resource);
 
-    void SetCamera(CameraRenderProxy *camera)
-    {
-        camera_ = camera;
-    }
+    void SetCamera(CameraRenderProxy *camera);
 
     [[nodiscard]] CameraRenderProxy *GetCamera() const
     {
@@ -112,7 +115,13 @@ public:
 
     void SetSkyLight(SkyRenderProxy *sky_proxy)
     {
+        if (sky_proxy_ == sky_proxy)
+        {
+            return;
+        }
+
         sky_proxy_ = sky_proxy;
+        sky_changed_ = true;
     }
 
     [[nodiscard]] SkyRenderProxy *GetSkyLight() const
@@ -183,6 +192,7 @@ private:
     bool need_bvh_ = false;
     bool need_bvh_update_ = true;
     bool emission_changed_ = false;
+    bool sky_changed_ = false;
 };
 
 extern template void SceneRenderProxy::Intersect<true>(const Ray &ray, Intersection &intersection) const;

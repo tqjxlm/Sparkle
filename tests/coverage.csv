@@ -9,7 +9,7 @@ deferred_render_static,x,x,x,x,,x
 deferred_render_static_emulated,,,,,x,
 forward_render_static_sampled,,,,,,x
 deferred_render_static_sampled,,,,,,x
-cpu_render_static_64spp,,,,,,
+cpu_render_static_64spp,,x,,,,
 gpu_render_static_64spp,,,,,,x
 cpu_resize_64spp,,,,,,x
 gpu_resize_64spp,,,,,,x

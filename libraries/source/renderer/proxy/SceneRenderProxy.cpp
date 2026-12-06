@@ -200,8 +200,13 @@ void SceneRenderProxy::Update(RHIContext *rhi, const CameraRenderProxy &camera, 
 
     RenderProxy::Update(rhi, camera, config);
 
+    if (sky_proxy_ && sky_proxy_->ConsumeDataDirty())
+    {
+        sky_changed_ = true;
+    }
+
     // any change to the scene should trigger canvas re-draw since pixel history makes no sense now
-    if (!GetPrimitiveChangeList().empty() || !updated_materials_.empty())
+    if (!GetPrimitiveChangeList().empty() || !updated_materials_.empty() || sky_changed_)
     {
         camera_->MarkPixelDirty();
     }
@@ -261,6 +266,7 @@ void SceneRenderProxy::EndUpdate(RHIContext *rhi)
     new_materials_.clear();
     updated_materials_.clear();
     emission_changed_ = false;
+    sky_changed_ = false;
 
     auto deferred_deletion_proxies =
         std::make_shared<std::vector<std::unique_ptr<RenderProxy>>>(std::move(deleted_proxies_));
@@ -355,6 +361,7 @@ void SceneRenderProxy::RemoveRenderProxy(RenderProxy *proxy)
     if (proxy == sky_proxy_)
     {
         sky_proxy_ = nullptr;
+        sky_changed_ = true;
     }
 
     if (proxy == directional_light_)
@@ -383,18 +390,32 @@ RenderProxy *SceneRenderProxy::ReplaceRenderProxy(RenderProxy *old_proxy, std::u
 
     if (is_camera)
     {
-        camera_ = new_proxy->As<CameraRenderProxy>();
+        SetCamera(new_proxy->As<CameraRenderProxy>());
     }
     if (is_sky)
     {
-        sky_proxy_ = new_proxy->As<SkyRenderProxy>();
+        SetSkyLight(new_proxy->As<SkyRenderProxy>());
     }
     if (is_directional_light)
     {
-        directional_light_ = new_proxy->As<DirectionalLightRenderProxy>();
+        SetDirectionalLight(new_proxy->As<DirectionalLightRenderProxy>());
     }
 
     return new_proxy;
+}
+
+void SceneRenderProxy::SetCamera(CameraRenderProxy *camera)
+{
+    if (camera_ == camera)
+    {
+        return;
+    }
+
+    camera_ = camera;
+    if (camera_)
+    {
+        camera_->MarkPixelDirty();
+    }
 }
 
 MaterialRenderProxy *SceneRenderProxy::AddMaterial(std::unique_ptr<MaterialRenderProxy> &&material)
