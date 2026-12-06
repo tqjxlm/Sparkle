@@ -12,12 +12,15 @@ endfunction()
 
 # push compile options
 set(OLD_CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS}")
+set(OLD_CMAKE_C_FLAGS "${CMAKE_C_FLAGS}")
 
 # we do not want to see warnings from third party libraries
 if(MSVC)
     set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} /MP /Zc:preprocessor /W0")
+    set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} /MP /W0")
 else()
     set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -w")
+    set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -w")
 endif()
 
 # ------------------ built-in dependencies ------------------
@@ -142,6 +145,9 @@ if(MSVC AND CMAKE_C_COMPILER_ID STREQUAL "Clang")
 endif()
 # sparkle's Image.cpp already defines the stb_image_write symbols; keep lightusd's bundled copy internal
 target_compile_definitions(lightusd_preview_images PRIVATE STB_IMAGE_WRITE_STATIC)
+suppress_warnings(lightusd_core)
+suppress_warnings(lightusd_core_c)
+suppress_warnings(tydra)
 
 target_include_directories(sparkle_thirdparty SYSTEM PUBLIC "lightusd/src")
 
@@ -401,3 +407,4 @@ set(THIRD_PARTY_SOURCES ${THIRD_PARTY_SOURCES} PARENT_SCOPE)
 
 # pop the original compiler flags
 set(CMAKE_CXX_FLAGS "${OLD_CMAKE_CXX_FLAGS}")
+set(CMAKE_C_FLAGS "${OLD_CMAKE_C_FLAGS}")
