@@ -313,7 +313,8 @@ void GPURenderer::Update()
     bool need_rebuild_tlas = false;
     std::unordered_set<uint32_t> primitives_to_update;
     const auto &primitive_changes = scene_render_proxy_->GetPrimitiveChangeList();
-    if (!primitive_changes.empty() || !scene_render_proxy_->GetUpdatedMaterialProxiesThisFrame().empty())
+    if (!primitive_changes.empty() || !scene_render_proxy_->GetUpdatedMaterialProxiesThisFrame().empty() ||
+        scene_render_proxy_->HasSkyChangedThisFrame())
     {
         denoiser_reset_this_frame_ = true;
     }

@@ -48,6 +48,18 @@ void CPURenderer::InitRenderResources()
     actual_sample_per_pixel_ = sub_pixel_count_ * sub_pixel_count_;
 }
 
+void CPURenderer::Update()
+{
+    // Restart accumulation from seed 0 when the scene finishes loading: the warm-up frame count is
+    // I/O-timing dependent, and converged captures must be bit-reproducible run-to-run.
+    const bool scene_ready = Renderer::IsReadyForAutoScreenshot();
+    if (scene_ready && !scene_ready_last_)
+    {
+        scene_render_proxy_->GetCamera()->MarkPixelDirty();
+    }
+    scene_ready_last_ = scene_ready;
+}
+
 void CPURenderer::OnResize()
 {
     output_image_ = Image2D(resolution_.scene.x(), resolution_.scene.y(), PixelFormat::RGBAFloat16);
