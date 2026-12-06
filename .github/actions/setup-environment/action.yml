@@ -87,16 +87,20 @@ runs:
 
     # the runner image ships third-party taps (e.g. aws/tap) that homebrew's tap-trust
     # check warns about on every brew command; nothing here installs from them. the
-    # override silences the same warning during the untap itself. untap refuses taps
-    # with installed formulae (the image ships bicep from azure/bicep) — those are
-    # trusted taps that never warn, so they can stay
+    # override silences the same warning during the untap itself. skip taps that own
+    # installed formulae (e.g. azure/bicep, hashicorp/tap), and clear GITHUB_ACTIONS
+    # during untap so any remaining refusal never emits ##[error] annotations
     - name: Untap untrusted homebrew taps (macOS)
       if: contains(inputs.os, 'macos')
       shell: bash
       run: |
         export HOMEBREW_NO_REQUIRE_TAP_TRUST=1
+        installed_taps=$(brew list --full-name | awk -F/ 'NF == 3 { print $1 "/" $2 }' | sort -u)
         for tap in $(brew tap | grep -v '^homebrew/' || true); do
-          brew untap "$tap" || true
+          if grep -Fxq "$tap" <<< "$installed_taps"; then
+            continue
+          fi
+          GITHUB_ACTIONS= brew untap "$tap" || true
         done
 
     - name: Setup GLFW Environment (All Platforms)
