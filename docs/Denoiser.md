@@ -111,7 +111,7 @@ Key files: [FsrUpscaler](../libraries/include/renderer/upscaler/fsr/FsrUpscaler.
 
 No CI runner has hardware ray tracing ([CI.md](CI.md#hosted-runner-quirks)), so these run locally before pushing a denoiser change.
 
-* [tests/denoiser/run_denoiser_gates.py](../tests/denoiser/run_denoiser_gates.py) runs the gates in one command: converged flicker, fireflies, and motion noise on yaw and pitch. Every gate takes `--denoiser nrd|metalfx` (default `nrd`).
+* [tests/denoiser/run_denoiser_gates.py](../tests/denoiser/run_denoiser_gates.py) runs the gates in one command: converged flicker, fireflies, and motion noise on yaw and pitch. Every gate takes `--denoiser nrd|metalfx` (default `nrd`), `--framework` (default `macos`), and `--config Release|Debug` (default `Release`).
 * [tests/denoiser/denoiser_compare.py](../tests/denoiser/denoiser_compare.py) renders a side-by-side provider table (static noise, flicker and FLIP against a converged reference, motion noise, per-frame cost); `--render_scale` covers reconstruction.
 * The scripts require the `effective pipeline: Gpu` log marker, because a GPU without ray tracing falls back to forward and still exits 0. Motion gates require pairwise distinct captures, so a frozen or black sequence cannot pass.
 * `nrd_probe` checks that every ReBLUR pipeline compiles through `MetalNrdBackend`; `denoiser_handoff` checks the handoff schedule and `reconstruction_plan` the provider pairing and jitter sequence as pure logic, so they run on every triplet.

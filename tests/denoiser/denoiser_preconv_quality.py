@@ -12,14 +12,14 @@ Consumes the frame sequences captured by denoiser_static_stability_test.py (stat
   * patch_flicker_rms : RMS of the 16x16 box-filtered temporal std — the patches' breathing.
 
 Run:  python3 tests/denoiser/denoiser_preconv_quality.py [--gt <converged raw png>]
-      (expects <screenshots>/static_stability/{raw,nrd}_{0..15}.png from a --settle 16 run)
+      (expects <output>/denoiser/static_stability/{raw,nrd}_{0..15}.png from a --settle 16 run)
 """
 
 import argparse
 import os
 import sys
 
-from denoiser_common import NUM_FRAMES, load_image, lum, render_test_support
+from denoiser_common import NUM_FRAMES, get_work_dir, load_image, lum, render_test_support
 
 FIREFLY_SPIKE = 0.10
 
@@ -77,8 +77,7 @@ def main():
 
     import numpy as np
 
-    work_dir = os.path.join(
-        render_test_support.get_screenshot_dir(args.framework), "static_stability")
+    work_dir = get_work_dir(args.framework, "static_stability")
     gt_path = args.gt or os.path.join(work_dir, "gt.png")
     gt = load_image(gt_path)
 

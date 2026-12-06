@@ -11,14 +11,23 @@ truth. Reported per region (spec cluster / floor / whole):
 
 Outputs tmp/denoiser_diff/motion_fidelity.png (GT | mean | systematic x8) for the semantic gate.
 
-Run:  python3 tests/denoiser/denoiser_motion_fidelity.py [--skip_build] [--realizations 4] [--headless]
+Run:  python3 tests/denoiser/denoiser_motion_fidelity.py [--framework macos] [--config Release] [--skip_build]
+      [--realizations 4] [--headless]
 """
 
 import argparse
 import os
 import shutil
 
-from denoiser_common import PROJECT_ROOT, load_image, lum, render_test_support, run_sweep
+from denoiser_common import (
+    PROJECT_ROOT,
+    add_config_arg,
+    get_work_dir,
+    load_image,
+    lum,
+    render_test_support,
+    run_sweep,
+)
 
 SEED_STRIDE = 7919
 MOTION_FRAME = 15
@@ -27,9 +36,21 @@ REGIONS = {"spec_cluster": (slice(170, 400), slice(500, 1000)),
            "whole": (slice(None), slice(None))}
 
 
+def parse_args(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--framework", default="macos",
+                        choices=render_test_support.SUPPORTED_FRAMEWORKS)
+    add_config_arg(parser)
+    parser.add_argument("--realizations", type=int, default=8)
+    parser.add_argument("--denoiser", default="nrd", help="denoiser backend under test")
+    parser.add_argument("--headless", action="store_true")
+    parser.add_argument("--skip_build", action="store_true")
+    return parser.parse_known_args(argv)
+
+
 def run(args, extra, skip_build):
     run_sweep(args.framework, ["--sweep_step_degrees", "2.0"] + extra,
-              skip_build=skip_build, headless=args.headless)
+              skip_build=skip_build, headless=args.headless, config=args.config)
 
 
 def laplacian_rms(img):
@@ -40,18 +61,11 @@ def laplacian_rms(img):
     return np.sqrt((lap[1:-1, 1:-1] ** 2).mean())
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--framework", default="macos",
-                        choices=render_test_support.SUPPORTED_FRAMEWORKS)
-    parser.add_argument("--realizations", type=int, default=8)
-    parser.add_argument("--denoiser", default="nrd", help="denoiser backend under test")
-    parser.add_argument("--headless", action="store_true")
-    parser.add_argument("--skip_build", action="store_true")
-    args, passthrough = parser.parse_known_args()
+def main(argv=None):
+    args, passthrough = parse_args(argv)
 
     shot_dir = render_test_support.get_screenshot_dir(args.framework)
-    work_dir = os.path.join(shot_dir, "motion_fidelity")
+    work_dir = get_work_dir(args.framework, "motion_fidelity")
     os.makedirs(work_dir, exist_ok=True)
 
     run(args, ["--max_spp", "512", "--sweep_capture_converged", "true"] + list(passthrough), args.skip_build)
