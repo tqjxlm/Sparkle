@@ -6,6 +6,7 @@
 
 #include <functional>
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace sparkle
@@ -215,8 +216,8 @@ private:
     bool primary_pressing_ = false;
 
     Timer click_timer_;
-    Timer double_click_timer_;
-    Timer double_click_cooldown_;
+    std::optional<Timer> last_click_timer_;
+    std::optional<Timer> double_click_cooldown_;
 
     struct TouchPointer
     {
