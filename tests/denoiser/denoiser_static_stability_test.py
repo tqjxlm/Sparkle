@@ -11,7 +11,8 @@ frames, no convergence hold) for nrd / raw, then reports and visualizes:
 
 Montage -> tmp/denoiser_diff/static_stability_montage.png (rows: raw / nrd).
 
-Run: python3 tests/denoiser/denoiser_static_stability_test.py --framework macos --headless [--skip_build]
+Run: python3 tests/denoiser/denoiser_static_stability_test.py --framework macos [--config Release]
+     --headless [--skip_build]
 """
 
 import argparse
@@ -19,28 +20,36 @@ import os
 import sys
 
 import denoiser_common
-from denoiser_common import NUM_FRAMES, PROJECT_ROOT, render_test_support, run_sweep
+from denoiser_common import (
+    NUM_FRAMES,
+    PROJECT_ROOT,
+    add_config_arg,
+    get_work_dir,
+    render_test_support,
+    run_sweep,
+)
 
 SETTLE = 16
 
 
-def parse_args():
+def parse_args(argv=None):
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--framework", default="macos",
                    choices=render_test_support.SUPPORTED_FRAMEWORKS)
+    add_config_arg(p)
     p.add_argument("--settle", type=int, default=16,
                    help="frames to accumulate before capturing (16 = early transient; 2000 = converged)")
     p.add_argument("--denoiser", default="nrd", help="denoiser backend for the denoised arm")
     p.add_argument("--headless", action="store_true")
     p.add_argument("--skip_build", action="store_true")
-    return p.parse_known_args()
+    return p.parse_known_args(argv)
 
 
 def run_static(args, extra, skip_build, passthrough):
     run_sweep(args.framework,
               ["--max_spp", "100000", "--sweep_step_degrees", "0", "--sweep_settle_frames", str(args.settle)] +
               extra + passthrough,
-              skip_build=skip_build, headless=args.headless)
+              skip_build=skip_build, headless=args.headless, config=args.config)
 
 
 def collect(framework, prefix, work_dir):
@@ -100,14 +109,13 @@ def build_montage(rows, work_dir):
     return out
 
 
-def main():
+def main(argv=None):
     global SETTLE
     render_test_support.install_dependencies()
-    args, passthrough = parse_args()
+    args, passthrough = parse_args(argv)
     SETTLE = args.settle
 
-    work_dir = os.path.join(
-        render_test_support.get_screenshot_dir(args.framework), "static_stability")
+    work_dir = get_work_dir(args.framework, "static_stability")
     os.makedirs(work_dir, exist_ok=True)
 
     configs = [("raw", []), (args.denoiser, ["--denoiser", args.denoiser])]

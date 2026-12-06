@@ -11,26 +11,32 @@ passes the yaw arm while failing pitch. The pitch gate is tighter because that f
 subtler: calibration 2026-07-07, healthy 0.0086 vs mirrored-matrix 0.0140 (specular ghosting +
 raw-noise breakthrough), deterministic seeds make the measurement reproducible.
 
-Run:  python3 tests/denoiser/denoiser_motion_test.py [--framework macos] [--skip_build] [--headless] [--axis yaw|pitch]
+Run:  python3 tests/denoiser/denoiser_motion_test.py [--framework macos] [--config Release] [--skip_build]
+      [--headless] [--axis yaw|pitch]
 """
 
 import argparse
 import sys
 
-from denoiser_common import NUM_FRAMES, load_sweep_frames, lum, render_test_support, run_sweep
+from denoiser_common import NUM_FRAMES, add_config_arg, load_sweep_frames, lum, render_test_support, run_sweep
 
 NOISE_GATES = {"yaw": 0.02, "pitch": 0.012}
 
 
-def main():
+def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--framework", default="macos",
                         choices=render_test_support.SUPPORTED_FRAMEWORKS)
+    add_config_arg(parser)
     parser.add_argument("--headless", action="store_true")
     parser.add_argument("--skip_build", action="store_true")
     parser.add_argument("--axis", default="yaw", choices=["yaw", "pitch"])
     parser.add_argument("--denoiser", default="nrd", help="denoiser backend under test")
-    args, passthrough = parser.parse_known_args()
+    return parser.parse_known_args(argv)
+
+
+def main(argv=None):
+    args, passthrough = parse_args(argv)
 
     if args.axis == "yaw":
         motion_flags = ["--sweep_step_degrees", "2.0"]
@@ -38,7 +44,7 @@ def main():
         motion_flags = ["--sweep_step_degrees", "0.0", "--sweep_pitch_step_degrees", "2.0"]
 
     run_sweep(args.framework, ["--max_spp", "1", "--denoiser", args.denoiser] + motion_flags + list(passthrough),
-              skip_build=args.skip_build, headless=args.headless)
+              skip_build=args.skip_build, headless=args.headless, config=args.config)
 
     import numpy as np
     from numpy.lib.stride_tricks import sliding_window_view

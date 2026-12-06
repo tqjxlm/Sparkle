@@ -2,7 +2,7 @@
 
 For each --nrd_debug view this renders a screenshot (static camera, real TestScene) and asserts
 distribution properties that distinguish a correct channel from a broken/mis-bound one. The saved views
-in <screenshots>/nrd_inputs/ are the semantic half — eyeball them; the asserts are the repeatable half.
+in <output>/denoiser/nrd_inputs/ are the semantic half — eyeball them; the asserts are the repeatable half.
 
 Note: views pass through tone mapping (monotonic, preserves r=g=b and zeros), so thresholds are
 calibrated on post-tonemap values.
@@ -18,7 +18,8 @@ calibrated on post-tonemap values.
   DenoisedDiff    ReBLUR output: smooth, colorful, structured (proves dispatches wrote real data)
   DenoisedSpec    ReBLUR output: finite, structured
 
-Run:  python3 tests/denoiser/nrd_inputs_test.py [--skip_build] [--spp 16] [--views ViewZ,MotionVector]
+Run:  python3 tests/denoiser/nrd_inputs_test.py [--framework macos] [--config Release] [--skip_build]
+      [--spp 16] [--views ViewZ,MotionVector]
 """
 
 import argparse
@@ -26,7 +27,7 @@ import os
 import shutil
 import sys
 
-from denoiser_common import load_image, lum, render_test_support, run_test_case  # noqa: E402
+from denoiser_common import add_config_arg, get_work_dir, load_image, lum, render_test_support, run_test_case  # noqa: E402
 
 
 def stats_of(path):
@@ -88,18 +89,22 @@ CHECKS = {
 }
 
 
-def main():
+def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--framework", default="macos",
                         choices=render_test_support.SUPPORTED_FRAMEWORKS)
+    add_config_arg(parser)
     parser.add_argument("--spp", type=int, default=16)
     parser.add_argument("--views", default=",".join(CHECKS.keys()))
     parser.add_argument("--headless", action="store_true")
     parser.add_argument("--skip_build", action="store_true")
-    args = parser.parse_args()
+    return parser.parse_args(argv)
 
-    out_dir = os.path.join(
-        render_test_support.get_screenshot_dir(args.framework), "nrd_inputs")
+
+def main(argv=None):
+    args = parse_args(argv)
+
+    out_dir = get_work_dir(args.framework, "nrd_inputs")
     os.makedirs(out_dir, exist_ok=True)
 
     skip_build = args.skip_build
@@ -112,6 +117,7 @@ def main():
              "--nrd_debug", view, "--max_spp", str(args.spp)],
             headless=args.headless,
             skip_build=skip_build,
+            config=args.config,
         )
         skip_build = True  # one build is enough for all views
 

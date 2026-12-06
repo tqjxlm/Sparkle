@@ -19,7 +19,8 @@ ran against a forward render that trivially passes". The probe therefore require
 "effective pipeline: Gpu" log line (RenderConfig::Validate) as positive proof; if the marker is
 missing for any other reason than the fallback warning, the suite fails loudly.
 
-Run:  python3 tests/denoiser/run_denoiser_gates.py [--skip_build] [--allow_unsupported]
+Run:  python3 tests/denoiser/run_denoiser_gates.py [--framework macos] [--config Release] [--skip_build]
+      [--allow_unsupported]
 """
 
 import argparse
@@ -28,7 +29,18 @@ import shutil
 import subprocess
 import sys
 
-from denoiser_common import PROJECT_ROOT, render_test_support
+from denoiser_common import PROJECT_ROOT, add_config_arg, get_work_dir, render_test_support
+
+
+def parse_args(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--framework", default="macos",
+                        choices=render_test_support.SUPPORTED_FRAMEWORKS)
+    add_config_arg(parser)
+    parser.add_argument("--denoiser", default="nrd", help="denoiser backend to gate")
+    parser.add_argument("--skip_build", action="store_true")
+    parser.add_argument("--allow_unsupported", action="store_true")
+    return parser.parse_args(argv)
 
 
 def run(cmd, capture=False):
@@ -41,20 +53,17 @@ def run(cmd, capture=False):
     return subprocess.run(cmd, cwd=PROJECT_ROOT).returncode, ""
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--framework", default="macos")
-    parser.add_argument("--denoiser", default="nrd", help="denoiser backend to gate")
-    parser.add_argument("--skip_build", action="store_true")
-    parser.add_argument("--allow_unsupported", action="store_true")
-    args = parser.parse_args()
+def main(argv=None):
+    args = parse_args(argv)
 
     py = sys.executable
-    runner = [py, os.path.join(PROJECT_ROOT, "run.py"), "--framework", args.framework]
+    runner = [py, os.path.join(PROJECT_ROOT, "run.py"),
+              "--framework", args.framework, "--config", args.config]
 
     # capability probe (also produces the converged reference for the firefly gate)
     probe = runner + (["--skip_build"] if args.skip_build else []) + [
-        "--test_case", "screenshot", "--pipeline", "gpu", "--headless", "true", "--max_spp", "512"]
+        "--test_case", "screenshot", "--clear_screenshots", "true",
+        "--pipeline", "gpu", "--headless", "true", "--max_spp", "512"]
     code, output = run(probe, capture=True)
     if "effective pipeline: Gpu" not in output:
         if args.allow_unsupported and "hardware ray tracing not supported" in output:
@@ -66,24 +75,24 @@ def main():
         print("probe run failed")
         sys.exit(1)
 
-    stability_dir = os.path.join(
-        render_test_support.get_screenshot_dir(args.framework), "static_stability")
+    stability_dir = get_work_dir(args.framework, "static_stability")
     os.makedirs(stability_dir, exist_ok=True)
     shutil.copy(render_test_support.find_screenshot(args.framework),
                 os.path.join(stability_dir, "gt.png"))
 
     denoiser = ["--denoiser", args.denoiser]
+    common = ["--framework", args.framework, "--config", args.config]
     gates = [
-        [py, "tests/denoiser/denoiser_static_stability_test.py", "--framework", args.framework, "--headless",
-         "--skip_build", "--settle", "2000"] + denoiser,
-        [py, "tests/denoiser/denoiser_static_stability_test.py", "--framework", args.framework, "--headless",
-         "--skip_build", "--settle", "150"] + denoiser,
+        [py, "tests/denoiser/denoiser_static_stability_test.py"] + common + [
+            "--headless", "--skip_build", "--settle", "2000"] + denoiser,
+        [py, "tests/denoiser/denoiser_static_stability_test.py"] + common + [
+            "--headless", "--skip_build", "--settle", "150"] + denoiser,
         [py, "tests/denoiser/denoiser_preconv_quality.py", "--framework", args.framework,
          "--assert_fireflies", "100"] + denoiser,
-        [py, "tests/denoiser/denoiser_motion_test.py", "--framework", args.framework, "--headless",
-         "--skip_build"] + denoiser,
-        [py, "tests/denoiser/denoiser_motion_test.py", "--framework", args.framework, "--headless", "--skip_build",
-         "--axis", "pitch"] + denoiser,
+        [py, "tests/denoiser/denoiser_motion_test.py"] + common + [
+            "--headless", "--skip_build"] + denoiser,
+        [py, "tests/denoiser/denoiser_motion_test.py"] + common + [
+            "--headless", "--skip_build", "--axis", "pitch"] + denoiser,
     ]
     for gate in gates:
         code, _ = run(gate)
