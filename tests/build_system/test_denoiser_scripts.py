@@ -309,8 +309,10 @@ class MotionFidelityForwardingTest(unittest.TestCase):
                 with open(os.path.join(shot_dir, name), "wb") as img_file:
                     img_file.write(b"png")
 
-            with patch.object(denoiser_motion_fidelity.render_test_support, "get_screenshot_dir",
-                              return_value=shot_dir), \
+            fake_pil = types.SimpleNamespace(Image=types.SimpleNamespace())
+            with patch.dict(sys.modules, {"numpy": types.SimpleNamespace(), "PIL": fake_pil}), \
+                    patch.object(denoiser_motion_fidelity.render_test_support, "get_screenshot_dir",
+                                 return_value=shot_dir), \
                     patch.object(denoiser_motion_fidelity, "run_sweep",
                                  side_effect=lambda *a, **kw: sweep_calls.append((a, kw))), \
                     patch.object(denoiser_motion_fidelity, "load_image", side_effect=_StopAfterCollect):
