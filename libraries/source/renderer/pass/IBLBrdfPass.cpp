@@ -10,7 +10,7 @@ namespace sparkle
 {
 class IBLBrdfComputeShader : public RHIShaderInfo
 {
-    REGISTGER_SHADER(IBLBrdfComputeShader, RHIShaderStage::Compute, "shaders/screen/ibl_brdf.cs.slang", "shader_main")
+    REGISTGER_SHADER(IBLBrdfComputeShader, RHIShaderStage::Compute, "shaders/screen/ibl_brdf.cs.slang")
 
     BEGIN_SHADER_RESOURCE_TABLE(RHIShaderResourceTable)
 

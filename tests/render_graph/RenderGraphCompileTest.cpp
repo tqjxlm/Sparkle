@@ -26,7 +26,7 @@ namespace sparkle
 // the screen quad's pixel shader, declared here to name its resource table
 class PlaceholderQuadPixelShader : public RHIShaderInfo
 {
-    REGISTGER_SHADER(PlaceholderQuadPixelShader, RHIShaderStage::Pixel, "shaders/screen/screen.ps.slang", "shader_main")
+    REGISTGER_SHADER(PlaceholderQuadPixelShader, RHIShaderStage::Pixel, "shaders/screen/screen.ps.slang")
 
     BEGIN_SHADER_RESOURCE_TABLE(RHIShaderResourceTable)
 

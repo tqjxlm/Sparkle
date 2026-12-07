@@ -57,6 +57,16 @@ thirdparty/               dependencies as git submodules, plus a vendored Fideli
 
 Primitives that share a `Mesh` share its GPU geometry: their render proxies hold one [MeshRenderResource](../libraries/include/renderer/resource/MeshRenderResource.h) with the vertex, index and vertex attribute buffers, the BLAS of the gpu pipeline and the BVH of the cpu path tracer, all in object space. The render thread caches one per mesh and ray tracing mode while a proxy holds it, and the last proxy releases it through deferred deletion. Everything per instance stays on the proxy: the model uniform buffer, transform, material and primitive index. The gpu pipeline writes each instance's transform into its TLAS instance, and the cpu path tracer transforms rays into object space, so moving a primitive refits the TLAS and never touches the shared geometry. A loader that reuses one `Mesh` for many nodes therefore uploads and builds it once.
 
+## Shader Bindings
+
+A shader's C++ class declares its resources in a `ResourceTable` (`USE_SHADER_RESOURCE`, [RHIShader.h](../libraries/include/rhi/RHIShader.h)), whose typed members bind resources to it. Where each resource lives comes from the binding manifest the [shader compiler](ShaderCompiler.md) writes next to each compiled variant, which lists only the resources the entry point uses. Compiling a pipeline matches the two by name:
+
+* A declared resource the manifest lists is active at the manifest's location; Vulkan builds its descriptor set layouts from these locations, gaps in binding numbers and empty sets included, and Metal binds at them.
+* A declared resource the manifest lacks, because the compiler removed it or the variant never declares it, is inactive: binding to it does nothing. One table therefore serves every variant of a shader.
+* A manifest resource the table does not declare, a kind the C++ type cannot take, or an array declared as a single resource or the reverse aborts. A `Texture2D` the shader reads as an input attachment becomes an `InputAttachment` binding.
+* Stages of one pipeline that use the same Vulkan set and binding must declare the same name and type there, and bind the same resource to it.
+* Binding a resource before its pipeline compiles aborts.
+
 ## Threading
 
 The main thread owns the scene graph (`Scene`, `SceneNode`, components, materials) and the render thread owns the render proxies behind it (`SceneRenderProxy`, with one proxy per renderable component and per material). The main thread creates a proxy from a snapshot of its component's or material's state and hands it over in a render task (`TaskManager::RunInRenderThread`); from then on only the render thread touches it, and the main thread keeps its pointer as a handle to put in later render tasks. A render task carries proxy pointers and values, never a component, node, material or `Scene`, so the scene graph changes and dies without waiting for the render thread. These rules keep it that way:

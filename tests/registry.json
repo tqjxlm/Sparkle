@@ -516,6 +516,12 @@
         "description": "Staged buffer uploads, dynamic suballocation capacity, reuse, and adjacent free-range coalescing."
     },
     {
+        "name": "shader_binding_manifest",
+        "test_case": "shader_binding_manifest",
+        "description": "A compute dispatch through bindings taken from the shader's binding manifest: gaps in a set's binding numbers, an empty set, and inactive bindings for a resource the compiler removed and one the shader lacks.",
+        "app_args": ["--validation", "true"]
+    },
+    {
         "name": "vulkan_image_subresources",
         "test_case": "vulkan_image_subresources",
         "description": "Vulkan image layout tracking and readback for a selected cube face and mip.",

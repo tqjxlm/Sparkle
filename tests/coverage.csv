@@ -50,6 +50,7 @@ scene_roles,,x,,,,x
 node_reattach,,x,,,,x
 scene_removal_no_flush,,x,,,,x
 dynamic_buffer_reuse,x,x,x,x,,x
+shader_binding_manifest,,x,x,,,x
 vulkan_image_subresources,x,,x,,,x
 pass_timestamps,,x,x,,,x
 render_graph_compile,,x,x,x,,

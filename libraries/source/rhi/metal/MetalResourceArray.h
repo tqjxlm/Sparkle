@@ -4,7 +4,6 @@
 
 #include "MetalRHIInternal.h"
 
-#include "MetalShader.h"
 #include "rhi/RHIResourceArray.h"
 
 namespace sparkle
@@ -20,9 +19,15 @@ protected:
     void OnResourceUpdate() override;
 
 private:
+    struct ArgumentBuffer
+    {
+        id<MTLBuffer> buffer = nullptr;
+        std::vector<id<MTLResource>> resources;
+    };
+
     struct FrameCopy
     {
-        MetalShader::ArgumentBuffer argument_buffer;
+        ArgumentBuffer argument_buffer;
         std::vector<unsigned> dirty_indices;
     };
 

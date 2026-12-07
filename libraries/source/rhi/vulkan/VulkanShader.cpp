@@ -11,40 +11,14 @@
 
 namespace sparkle
 {
-void VulkanShader::SetupShaderReflection(RHIShaderResourceTable *shader_resource_table) const
-{
-    const auto &binding_map = shader_resource_table->GetBindingMap();
-
-    for (const auto &set : reflection_sets_)
-    {
-        for (auto slot = 0u; slot < set->binding_count; slot++)
-        {
-            const auto *binding = set->bindings[slot];
-            auto shader_resource = binding_map.find(binding->name);
-
-            // things can be very wrong if this happens. don't continue in any case
-            if (shader_resource == binding_map.end())
-            {
-                ASSERT_F(false, "failed to bind parameter for shader {}: {} [{}, {}]", GetName(), binding->name,
-                         set->set, binding->binding);
-                abort();
-            }
-
-            shader_resource->second->UpdateReflectionIndex(set->set, binding->binding);
-            if (binding->descriptor_type == SPV_REFLECT_DESCRIPTOR_TYPE_INPUT_ATTACHMENT)
-            {
-                shader_resource->second->ReflectAsInputAttachment();
-            }
-        }
-    }
-}
-
 void VulkanShader::Load()
 {
     if (IsValid())
     {
         return;
     }
+
+    LoadManifest(".spv");
 
     auto spv_path = GetCompiledPath() + ".spv";
     LoadShaderModule(spv_path.c_str());
@@ -57,17 +31,6 @@ void VulkanShader::Load()
 void VulkanShader::LoadShaderModule(const char *file_path)
 {
     auto shader_code = FileManager::GetNativeFileManager()->Read(Path::Resource(file_path));
-
-    SpvReflectResult result = spvReflectCreateShaderModule(shader_code.size(), shader_code.data(), &reflection_module_);
-    ASSERT_EQUAL(result, SPV_REFLECT_RESULT_SUCCESS);
-
-    uint32_t num_sets = 0;
-    result = spvReflectEnumerateDescriptorSets(&reflection_module_, &num_sets, nullptr);
-    ASSERT_EQUAL(result, SPV_REFLECT_RESULT_SUCCESS);
-
-    reflection_sets_.resize(num_sets);
-    result = spvReflectEnumerateDescriptorSets(&reflection_module_, &num_sets, reflection_sets_.data());
-    ASSERT_EQUAL(result, SPV_REFLECT_RESULT_SUCCESS);
 
     VkShaderModuleCreateInfo create_info = {};
     create_info.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;

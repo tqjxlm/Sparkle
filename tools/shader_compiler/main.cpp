@@ -1,6 +1,7 @@
-// Compiles one shader for the build: a Slang source to SPIR-V or MSL, or (on Apple hosts) a SPIR-V module to MSL.
-// See docs/ShaderCompiler.md.
+// Compiles one shader for the build: a Slang source to SPIR-V or MSL, or (on Apple hosts) a SPIR-V module to MSL, and
+// writes its binding manifest next to it. See docs/ShaderCompiler.md.
 
+#include "BindingManifest.h"
 #include "SlangCompiler.h"
 #include "SpirvToMsl.h"
 
@@ -169,17 +170,19 @@ Job ParseCommandLine(std::span<char *const> arguments)
     return job;
 }
 
-// writes <path>.tmp and renames it over path, so that an interrupted build never leaves a truncated file
-void WriteFileAtomically(const std::filesystem::path &path, const std::string &content)
+// writes each <path>.tmp, then renames them over their paths, so that an interrupted build never leaves a truncated
+// file, and a failed write replaces none of the files
+void WriteFilesAtomically(std::span<const std::pair<std::filesystem::path, std::string>> files)
 {
-    if (path.has_parent_path())
+    for (const auto &[path, content] : files)
     {
-        std::filesystem::create_directories(path.parent_path());
-    }
+        if (path.has_parent_path())
+        {
+            std::filesystem::create_directories(path.parent_path());
+        }
 
-    std::filesystem::path temporary = path;
-    temporary += ".tmp";
-    {
+        std::filesystem::path temporary = path;
+        temporary += ".tmp";
         std::ofstream file(temporary, std::ios::binary | std::ios::trunc);
         file.write(content.data(), static_cast<std::streamsize>(content.size()));
         file.close();
@@ -188,7 +191,12 @@ void WriteFileAtomically(const std::filesystem::path &path, const std::string &c
             throw std::runtime_error("cannot write " + temporary.string());
         }
     }
-    std::filesystem::rename(temporary, path);
+    for (const auto &[path, content] : files)
+    {
+        std::filesystem::path temporary = path;
+        temporary += ".tmp";
+        std::filesystem::rename(temporary, path);
+    }
 }
 
 // a path as a Make-style depfile spells it: absolute, with forward slashes and escaped spaces
@@ -232,12 +240,14 @@ int Run(const Job &job)
 {
     std::vector<std::filesystem::path> dependencies{job.source};
     std::optional<std::string> code;
+    BindingManifest manifest;
     if (job.stage != SLANG_STAGE_NONE)
     {
         std::optional<SlangOutput> slang_output = CompileSlang(job.source, job.stage, job.format, job.slang_options);
         if (slang_output)
         {
             code = std::move(slang_output->code);
+            manifest = std::move(slang_output->manifest);
             dependencies.insert(dependencies.end(), slang_output->dependencies.begin(),
                                 slang_output->dependencies.end());
         }
@@ -245,7 +255,12 @@ int Run(const Job &job)
     else
     {
 #ifdef ENABLE_SPIRV_CROSS
-        code = CrossCompileSpirvToMsl(job.source, job.platform);
+        std::optional<MslOutput> msl_output = CrossCompileSpirvToMsl(job.source, job.platform);
+        if (msl_output)
+        {
+            code = std::move(msl_output->code);
+            manifest = std::move(msl_output->manifest);
+        }
 #else
         throw UsageError("compiling SPIR-V to MSL needs a macOS host");
 #endif
@@ -255,11 +270,15 @@ int Run(const Job &job)
         return ExitCompileFailure;
     }
 
-    WriteFileAtomically(job.output, *code);
+    std::filesystem::path manifest_path = job.output;
+    manifest_path += ".json";
+    std::vector<std::pair<std::filesystem::path, std::string>> files{{manifest_path, ToJson(std::move(manifest))},
+                                                                     {job.output, std::move(*code)}};
     if (!job.depfile.empty())
     {
-        WriteFileAtomically(job.depfile, Depfile(job.output, dependencies));
+        files.emplace_back(job.depfile, Depfile(job.output, dependencies));
     }
+    WriteFilesAtomically(files);
     return 0;
 }
 } // namespace

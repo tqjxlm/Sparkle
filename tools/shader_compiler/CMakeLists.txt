@@ -16,7 +16,7 @@ set(VULKAN_SDK "" CACHE PATH "Vulkan SDK providing the SPIRV-Cross static librar
 # the imported locations name the versioned library files, which survive the release's extraction without symlinks
 find_package(slang CONFIG REQUIRED PATHS "${SLANG_ROOT}" NO_DEFAULT_PATH)
 
-add_executable(sparkle_shader_compiler main.cpp SlangCompiler.cpp)
+add_executable(sparkle_shader_compiler main.cpp BindingManifest.cpp SlangCompiler.cpp)
 target_link_libraries(sparkle_shader_compiler PRIVATE slang::slang)
 
 # only Apple hosts build Metal targets, so only they compile SPIR-V to MSL

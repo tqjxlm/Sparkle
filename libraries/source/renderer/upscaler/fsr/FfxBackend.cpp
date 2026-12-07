@@ -32,8 +32,7 @@ using ResourceType = RHIShaderResourceReflection::ResourceType;
 
 class FfxClearFloatShader : public RHIShaderInfo
 {
-    REGISTGER_SHADER(FfxClearFloatShader, RHIShaderStage::Compute, "shaders/fsr/ffx_clear_float.cs.slang",
-                     "shader_main")
+    REGISTGER_SHADER(FfxClearFloatShader, RHIShaderStage::Compute, "shaders/fsr/ffx_clear_float.cs.slang")
 
     BEGIN_SHADER_RESOURCE_TABLE(RHIShaderResourceTable)
 
@@ -45,7 +44,7 @@ class FfxClearFloatShader : public RHIShaderInfo
 
 class FfxClearUintShader : public RHIShaderInfo
 {
-    REGISTGER_SHADER(FfxClearUintShader, RHIShaderStage::Compute, "shaders/fsr/ffx_clear_uint.cs.slang", "shader_main")
+    REGISTGER_SHADER(FfxClearUintShader, RHIShaderStage::Compute, "shaders/fsr/ffx_clear_uint.cs.slang")
 
     BEGIN_SHADER_RESOURCE_TABLE(RHIShaderResourceTable)
 
@@ -223,13 +222,9 @@ void BindClear(RHIPipelineState &state, const RHIResourceRef<RHIBuffer> &value,
     resources->target().BindResource(target);
 }
 
-// a binding the compiled shader has no slot for, because the compiler removed it, takes no resource
 template <ResourceType Type, class T> void Bind(RHIShaderResourceBinding *binding, const RHIResourceRef<T> &resource)
 {
-    if (binding->GetReflection()->slot != UINT_MAX)
-    {
-        static_cast<RHIShaderResourceBindingTyped<Type, false> *>(binding)->BindResource(resource);
-    }
+    static_cast<RHIShaderResourceBindingTyped<Type, false> *>(binding)->BindResource(resource);
 }
 
 void ToLayout(RHICommandContext &command_context, RHIImage *image, RHIImageLayout layout, unsigned base_mip,
