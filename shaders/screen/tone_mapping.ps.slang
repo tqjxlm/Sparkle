@@ -1,3 +1,4 @@
+#include "math.h.slang"
 #include "screen.h.slang"
 
 [[vk::binding(0, 1)]] cbuffer ubo
@@ -24,6 +25,13 @@ float3 ACESFilm(float3 x)
     return clamp((x * (x * a + b)) / (x * (x * c + d) + e), 0.0f, 1.0f);
 }
 
+// the 8-bit sRGB screen leaves the rounding of its encode to the device, and devices store a level apart near a code
+// boundary. the linear value of the nearest code encodes to that code on every device
+float3 SnapToScreenCode(float3 color)
+{
+    return SRGBtoLinear(round(LinearToSRGB(color) * 255.0f) / 255.0f);
+}
+
 [shader("fragment")] float4 shader_main(VSInterpolant input) : SV_Target
 {
 #ifdef PIXEL_LOCAL
@@ -32,7 +40,7 @@ float3 ACESFilm(float3 x)
     float3 color = screenTexture.Sample(screenTextureSampler, input.uv).xyz;
 #endif
 
-    color = ACESFilm(color);
+    color = SnapToScreenCode(ACESFilm(color));
 
     return float4(color, 1.0f);
 }
