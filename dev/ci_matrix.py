@@ -558,14 +558,39 @@ GITHUB_RELEASE_JOB = """
             artifacts/release-*/**/*.ipa
 """
 
+# a job that never got a runner does not report a failure, so the gate requires success from every job the run had
+# to execute rather than looking for failed ones
 GATE_JOB = """
   ci:
     if: always()
     needs: [@all_ids@]
     runs-on: ubuntu-latest
     steps:
-      - run: exit 1
-        if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+      - name: Check that every job the run had to execute succeeded
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          CODE: ${{ needs.changes.outputs.code }}
+          TAG: ${{ github.ref_type == 'tag' }}
+        run: |
+          required="@always_ids@"
+          if [ "$CODE" = true ]; then
+            required="$required @code_ids@"
+            if [ "$TAG" != true ]; then
+              required="$required @debug_ids@"
+            fi
+          fi
+          if [ "$TAG" = true ]; then
+            required="$required @tag_ids@"
+          fi
+          failed=0
+          for job in $required; do
+            result=$(jq -r --arg job "$job" '.[$job].result' <<< "$NEEDS")
+            if [ "$result" != success ]; then
+              echo "::error::$job: $result"
+              failed=1
+            fi
+          done
+          exit $failed
 """
 
 
@@ -822,14 +847,29 @@ def tested_triplet(product):
     return f"{host(product)}-{product['framework']}-release"
 
 
+def gate_requirements(generated_ids, debug_ids):
+    """The jobs a run has to execute, by when: always, when code changed, also off tags (Debug builds skip on tags),
+    and on tags."""
+    return {
+        "always_ids": ["changes", "format"],
+        "code_ids": ["tidy"] + [job_id for job_id in generated_ids
+                                if job_id not in debug_ids and job_id != "github-release"],
+        "debug_ids": debug_ids,
+        "tag_ids": ["github-release"],
+    }
+
+
 def jobs():
     """Ordered (id, text) pairs of the generated region."""
     generated = []
     tested = set()
+    debug_ids = []
     for product in PRODUCTS:
         for config in product.get("build_types", ("Debug", "Release")):
             generated.append((slug("build", product, config),
                               build_job(product, config)))
+            if config == "Debug":
+                debug_ids.append(slug("build", product, config))
     for family, spec in COOK_FAMILIES.items():
         generated.append((spec["id"], cook_job(family)))
     for product in PRODUCTS:
@@ -846,8 +886,10 @@ def jobs():
     release_ids = [job_id for job_id, _ in generated if job_id.startswith("release-")]
     generated.append(("github-release",
                       render(GITHUB_RELEASE_JOB, release_ids=", ".join(release_ids))))
-    all_ids = ["changes", "format", "tidy"] + [job_id for job_id, _ in generated]
-    generated.append(("ci", render(GATE_JOB, all_ids=", ".join(all_ids))))
+    required = gate_requirements([job_id for job_id, _ in generated], debug_ids)
+    all_ids = [job_id for ids in required.values() for job_id in ids]
+    generated.append(("ci", render(GATE_JOB, all_ids=", ".join(all_ids),
+                                   **{name: " ".join(ids) for name, ids in required.items()})))
     return generated
 
 
