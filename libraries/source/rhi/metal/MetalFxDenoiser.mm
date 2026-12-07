@@ -62,8 +62,7 @@ bool HasOnlyKnownUsages(MTLTextureUsage usage, const char *name)
 
 class MetalFxPrepareShader : public RHIShaderInfo
 {
-    REGISTGER_SHADER(MetalFxPrepareShader, RHIShaderStage::Compute, "shaders/metalfx/metalfx_prepare.cs.slang",
-                     "shader_main")
+    REGISTGER_SHADER(MetalFxPrepareShader, RHIShaderStage::Compute, "shaders/metalfx/metalfx_prepare.cs.slang")
 
     BEGIN_SHADER_RESOURCE_TABLE(RHIShaderResourceTable)
 
@@ -95,8 +94,7 @@ public:
 
 class MetalFxResolveShader : public RHIShaderInfo
 {
-    REGISTGER_SHADER(MetalFxResolveShader, RHIShaderStage::Compute, "shaders/metalfx/metalfx_resolve.cs.slang",
-                     "shader_main")
+    REGISTGER_SHADER(MetalFxResolveShader, RHIShaderStage::Compute, "shaders/metalfx/metalfx_resolve.cs.slang")
 
     BEGIN_SHADER_RESOURCE_TABLE(RHIShaderResourceTable)
 

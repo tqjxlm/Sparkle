@@ -25,8 +25,7 @@ namespace sparkle
 {
 class RayTracingComputeShader : public RHIShaderInfo
 {
-    REGISTGER_SHADER(RayTracingComputeShader, RHIShaderStage::Compute, "shaders/ray_trace/ray_trace.cs.slang",
-                     "shader_main")
+    REGISTGER_SHADER(RayTracingComputeShader, RHIShaderStage::Compute, "shaders/ray_trace/ray_trace.cs.slang")
 
     BEGIN_SHADER_RESOURCE_TABLE(RHIShaderResourceTable)
 

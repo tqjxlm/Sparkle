@@ -6,8 +6,7 @@ namespace sparkle
 {
 class BufferUpdateComputeShader : public RHIShaderInfo
 {
-    REGISTGER_SHADER(BufferUpdateComputeShader, RHIShaderStage::Compute, "shaders/utilities/buffer_update.cs.slang",
-                     "shader_main")
+    REGISTGER_SHADER(BufferUpdateComputeShader, RHIShaderStage::Compute, "shaders/utilities/buffer_update.cs.slang")
 
     BEGIN_SHADER_RESOURCE_TABLE(RHIShaderResourceTable)
 

@@ -197,13 +197,13 @@ public:
     }
 
     // as above, for a variant that samples it when lowered, with a sampler of the given attributes at
-    // `sampler_binding`
+    // `sampler_binding`, which the pixel-local variant leaves inactive
     template <class Table>
     void PixelLocalRead(RGTextureRange texture, uint8_t slot, RGSampledBinding<Table> binding,
                         RGSamplerBinding<Table> sampler_binding, const RHISampler::SamplerAttribute &sampler)
     {
         PixelLocalRead(texture, slot, binding);
-        BindLastAccessWhenSampled(SamplerBinding(sampler_binding, sampler));
+        BindLastAccess(SamplerBinding(sampler_binding, sampler));
     }
 
     // Sampled when `texture` is valid. otherwise the input is missing, and `placeholder`, an image outside the graph,
@@ -326,9 +326,6 @@ private:
     }
 
     void BindLastAccess(ImageBinding binding);
-
-    // a binding the last access makes only when it is a PixelLocalRead request lowered to Sampled
-    void BindLastAccessWhenSampled(ImageBinding binding);
 
     void BindPlaceholder(const RHIResourceRef<RHIImage> &placeholder, ImageBinding binding);
 

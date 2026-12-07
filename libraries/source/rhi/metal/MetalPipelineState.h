@@ -12,28 +12,20 @@ namespace sparkle
 class MetalPipelineState : public RHIPipelineState
 {
 public:
-    // analogue to MTLBinding
-    struct ArgumentReflection
-    {
-        unsigned long binding_point;
-        MTLBindingType type;
-    };
-
     MetalPipelineState(PipelineType type, const std::string &name) : RHIPipelineState(type, name)
     {
     }
 
 protected:
+    // loads every stage's shader and resolves its resource table against the shader's manifest
     void LoadShaders();
 
-#if DESCRIPTOR_SET_AS_ARGUMENT_BUFFER
-    void SetupShaderResources(RHIShaderStage stage);
-#else
-    void SetupShaderResources(MTLAutoreleasedRenderPipelineReflection render_reflection,
-                              MTLAutoreleasedComputePipelineReflection compute_reflection, RHIShaderStage stage);
-#endif
+    void BindResources(id<MTLCommandEncoder> encoder, RHIShaderStage stage) const;
 
-    void BindResources(id<MTLCommandEncoder> encoder, RHIShaderStage stage);
+    // per stage, the active bindings that bind a resource: all but framebuffer fetches. each binds at its manifest
+    // binding, the index in its argument table
+    std::array<std::vector<const RHIShaderResourceBinding *>, static_cast<size_t>(RHIShaderStage::Count)>
+        active_bindings_;
 };
 
 class MetalGraphicsPipeline final : public MetalPipelineState
@@ -61,11 +53,9 @@ private:
     id<MTLDepthStencilState> depth_stencil_state_;
     id<MTLDepthStencilState> unused_depth_stencil_state_;
 
-    // two facts:
-    // 1. buffer resources used by vertex shader take binding slot starting from 0
-    // 2. vertex buffer and index buffer share binding slots with buffer resources
-    // which means vertex buffer and index buffer should use slots starting from the last buffer resource slot
-    unsigned num_vertex_shader_buffers_ = 0;
+    // vertex buffers share the vertex stage's buffer argument table with its resources, so they take the indices after
+    // the last one the vertex shader uses
+    uint32_t first_vertex_buffer_index_ = 0;
 };
 
 class MetalComputePipeline final : public MetalPipelineState

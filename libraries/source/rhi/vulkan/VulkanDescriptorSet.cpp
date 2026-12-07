@@ -13,6 +13,12 @@ void VulkanDescriptorSet::Bind(VulkanCommandContext &command_context, VkPipeline
 {
     ASSERT(layout_hash_ == resource_set.GetLayoutHash());
 
+    // the shaders use no binding of an empty set, so it needs no descriptor set
+    if (resource_set.GetEntries().empty())
+    {
+        return;
+    }
+
     // every draw and dispatch binds here, so bindless arrays changed since the last bind reach their sets before any
     // work that reads them, and before a newly requested set's full write clears their dirty entries
     context->GetDescriptorSetManager().UpdateDirtyResourceArrays();
@@ -55,14 +61,16 @@ void VulkanDescriptorSet::RequestOrUpdateDescriptorSet(const RHIShaderResourceSe
 
     descriptor_set_ = manager.RequestDescriptorSet(resource_hash, resource_set);
 
-    // dynamic buffers share the same descriptor set, but with different offsets. we store them separately.
+    // dynamic buffers share the same descriptor set, but with different offsets. we store them separately, in binding
+    // number order as Vulkan takes them.
     dynamic_descriptor_offsets_.resize(context->GetRHI()->GetMaxFramesInFlight());
     for (auto frame_index = 0u; frame_index < context->GetRHI()->GetMaxFramesInFlight(); frame_index++)
     {
         dynamic_descriptor_offsets_[frame_index].clear();
 
-        for (const auto *binding : resource_set.GetBindings())
+        for (const auto &entry : resource_set.GetEntries())
         {
+            const auto *binding = entry.GetBinding();
             if (binding->GetResource()->IsDynamic())
             {
                 ASSERT_EQUAL(binding->GetType(), RHIShaderResourceReflection::ResourceType::DynamicUniformBuffer);

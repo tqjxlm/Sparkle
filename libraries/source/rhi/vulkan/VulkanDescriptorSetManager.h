@@ -55,6 +55,7 @@ public:
     struct SharedDescriptorSet
     {
         VkDescriptorSet resource;
+        // per entry of the resource set
         std::vector<size_t> bound_resource_id;
         unsigned ref_count = 0;
     };

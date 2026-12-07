@@ -1,6 +1,6 @@
 # Shader Compiler
 
-`sparkle_shader_compiler` ([tools/shader_compiler/](../tools/shader_compiler/)) compiles one shader per invocation: a Slang source to SPIR-V for Vulkan or to MSL for Metal, or a SPIR-V module to MSL. It links Slang and SPIRV-Cross in-process and owns the shader format policy (targets, profiles, Metal options), so a caller passes only the source, the output and the shader's own options. It depends on neither the engine nor CMake, so any build step can run it.
+`sparkle_shader_compiler` ([tools/shader_compiler/](../tools/shader_compiler/)) compiles one shader per invocation: a Slang source to SPIR-V for Vulkan or to MSL for Metal, or a SPIR-V module to MSL, and writes a [binding manifest](#binding-manifest) of the resources the compiled code uses. It links Slang and SPIRV-Cross in-process and owns the shader format policy (targets, profiles, Metal options), so a caller passes only the source, the output and the shader's own options. It depends on neither the engine nor CMake, so any build step can run it.
 
 ## Command Line
 
@@ -8,14 +8,14 @@
 sparkle_shader_compiler <source> --format <spirv|msl> --output <file> [--depfile <file>] [--platform <macos|ios>] [slang options...]
 ```
 
-| argument        | meaning                                                                                                        |
-| --------------- | -------------------------------------------------------------------------------------------------------------- |
-| `<source>`      | a Slang shader named `<name>.vs.slang`, `<name>.ps.slang` or `<name>.cs.slang`, or a SPIR-V module (`*.spv`)   |
-| `--format`      | `spirv` or `msl`                                                                                               |
-| `--output`      | the file to write, creating its directory; a failed compile writes nothing                                     |
-| `--depfile`     | a Make-style depfile to write after a successful compile (see [Dependencies](#dependencies))                   |
-| `--platform`    | the Metal platform of the SPIR-V route: `macos` (default) or `ios`                                             |
-| everything else | slangc options, forwarded in order (`-D NAME=1`, `-I dir`, `-O0`, `-g`, `-capability ...`, `-preserve-params`) |
+| argument        | meaning                                                                                                              |
+| --------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `<source>`      | a Slang shader named `<name>.vs.slang`, `<name>.ps.slang` or `<name>.cs.slang`, or a SPIR-V module (`*.spv`)         |
+| `--format`      | `spirv` or `msl`                                                                                                     |
+| `--output`      | the file to write, and its binding manifest `<file>.json`, creating their directory; a failed compile writes neither |
+| `--depfile`     | a Make-style depfile to write after a successful compile (see [Dependencies](#dependencies))                         |
+| `--platform`    | the Metal platform of the SPIR-V route: `macos` (default) or `ios`                                                   |
+| everything else | slangc options, forwarded in order (`-D NAME=1`, `-I dir`, `-O0`, `-g`, `-capability ...`)                           |
 
 * The stage comes from the file name (`vs` vertex, `ps` fragment, `cs` compute) and the entry point is `shader_main`.
 * Matrices are column-major, as `slangc` lays them out (the Slang API defaults to row-major); `-matrix-layout-row-major` overrides it.
@@ -34,9 +34,50 @@ sparkle_shader_compiler <source> --format <spirv|msl> --output <file> [--depfile
 * Slang's MSL is the same for macOS and iOS, so `--platform` only applies to the SPIR-V route and is a usage error with `--format spirv`. Slang options are a usage error with a SPIR-V source.
 * The SPIR-V route links SPIRV-Cross from the Vulkan SDK and exists only on macOS hosts, the only hosts that build Metal targets. Elsewhere a SPIR-V source is a usage error.
 
+## Binding Manifest
+
+Every compile writes `<output>.json` next to its output, e.g. `screen/tone_mapping.ps.slang.PIXEL_LOCAL.spv.json`: the entry point and every resource the compiled code uses, with where the target binds it. The runtime builds its descriptor set layouts and Metal binding tables from the manifest, and checks the C++ resource tables against it by name, so a shader binds exactly what its compiled code reads.
+
+```json
+{
+  "version": 1,
+  "entry_point": "main",
+  "resources": [
+    {"name": "ubo", "kind": "constant_buffer", "set": 1, "binding": 0, "count": 1},
+    {"name": "screenTexture", "kind": "input_attachment", "set": 1, "binding": 1, "count": 1}
+  ]
+}
+```
+
+| field         | meaning                                                                                                                                |
+| ------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `version`     | the schema version, 1                                                                                                                  |
+| `entry_point` | the entry function as the compiled code names it: `main` in Slang's SPIR-V, `shader_main` in Slang's MSL, `main0` in SPIRV-Cross's MSL |
+| `resources`   | sorted by `set`, then `binding`, then kind and name                                                                                    |
+| `name`        | the variable as declared: `cbuffer ubo { ... }` is `ubo`, `Texture2D textures[]` is `textures`                                         |
+| `kind`        | the resource kind, below                                                                                                               |
+| `set`         | the descriptor set for SPIR-V; 0 for MSL, which has no sets                                                                            |
+| `binding`     | the binding number for SPIR-V; for MSL, the index in the kind's argument table                                                         |
+| `count`       | 1, or 0 for an unsized (bindless) array                                                                                                |
+
+| kind                     | source types                                                  | MSL `binding`                                                                 |
+| ------------------------ | ------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| `constant_buffer`        | `cbuffer`, `ConstantBuffer<T>`                                | `[[buffer(n)]]`                                                               |
+| `storage_buffer`         | `StructuredBuffer`, `RWStructuredBuffer`, `ByteAddressBuffer` | `[[buffer(n)]]`                                                               |
+| `texture`                | `Texture2D`, `TextureCube`, `Texture2DArray`, ...             | `[[texture(n)]]`                                                              |
+| `storage_texture`        | `RWTexture2D`, `RWTexture2DArray`, ...                        | `[[texture(n)]]`                                                              |
+| `sampler`                | `SamplerState`                                                | `[[sampler(n)]]`                                                              |
+| `acceleration_structure` | `RaytracingAccelerationStructure`                             | `[[buffer(n)]]`                                                               |
+| `input_attachment`       | `SubpassInput`                                                | `[[color(n)]]`, from `[[vk::input_attachment_index(n)]]`, which binds nothing |
+
+* Only used resources appear. A declared resource that the code never reads, or that the optimizer removes, is absent, so one source lists different resources per variant and target, and a set can have gaps. Slang reports usage through its entry point metadata, SPIRV-Cross through the entry point's active interface variables.
+* Slang tracks the usage of an unsized array as an open range, so in a SPIR-V manifest a used unsized array also lists every resource at a later binding of its descriptor set, used or not.
+* SPIRV-Cross passes an unsized array as a buffer of descriptors (`spvDescriptorSet<set>Binding<binding>`), so its MSL `binding` is a `[[buffer(n)]]` index whatever its kind.
+* The compile fails on what the manifest cannot describe: a sized resource array, a struct holding resources, a uniform outside a `cbuffer`, a resource type without a kind (texel buffers, `ParameterBlock`, combined texture samplers), and an unsized array on the Slang to MSL route.
+
 ## Build Integration
 
-The engine's build runs the compiler once per shader and variant ([shaders/CMakeLists.txt](../shaders/CMakeLists.txt)), writing `<source>[.<DEFINE>].spv` and `.metal` to the packed `shaders/` directory. It adds the options every shader shares (`ENABLE_METAL`, `-g -O0` with `build.py --shader_debug`, the `shaders/include` directory), the variant's define, and the options of the shader's directory, such as the FidelityFX include paths of `fsr/`. Each compile prints its full command line, so a failing shader can be rerun by hand from the build log, e.g. with the glfw build:
+The engine's build runs the compiler once per shader and variant ([shaders/CMakeLists.txt](../shaders/CMakeLists.txt)), writing `<source>[.<DEFINE>].spv` and `.metal` with their binding manifests to the packed `shaders/` directory, which every package ships whole. It adds the options every shader shares (`ENABLE_METAL`, `-g -O0` with `build.py --shader_debug`, the `shaders/include` directory), the variant's define, and the options of the shader's directory, such as the FidelityFX include paths of `fsr/`. Each compile prints its full command line, so a failing shader can be rerun by hand from the build log, e.g. with the glfw build:
 
 ```shell
 build_system/glfw/output/shader_compiler/bin/sparkle_shader_compiler shaders/screen/tone_mapping.ps.slang --format spirv --output tone_mapping.ps.slang.spv -I shaders/include

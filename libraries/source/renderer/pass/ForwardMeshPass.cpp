@@ -18,7 +18,7 @@ namespace sparkle
 {
 class ForwardPixelShader : public RHIShaderInfo
 {
-    REGISTGER_SHADER(ForwardPixelShader, RHIShaderStage::Pixel, "shaders/standard/forward.ps.slang", "shader_main")
+    REGISTGER_SHADER(ForwardPixelShader, RHIShaderStage::Pixel, "shaders/standard/forward.ps.slang")
 
     BEGIN_SHADER_RESOURCE_TABLE(RHIShaderResourceTable)
 

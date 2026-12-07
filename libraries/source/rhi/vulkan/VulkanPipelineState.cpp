@@ -12,27 +12,7 @@ namespace sparkle
 {
 void VulkanPipelineState::SetupDescriptorSetLayouts()
 {
-    // merge descriptor sets used by all stages of shaders
-    for (const auto &shader : shaders_)
-    {
-        if (!shader)
-        {
-            continue;
-        }
-        ASSERT(shader->IsValid());
-
-        auto stage = shader->GetInfo()->GetStage();
-
-        auto *rhi_shader = RHICast<VulkanShader>(shader);
-        auto *shader_resources = GetResourceTable(stage);
-
-        rhi_shader->SetupShaderReflection(shader_resources);
-        shader_resources->Initialize(shader->IsVariant());
-
-        const auto &stage_resource_sets = shader_resources->GetResourceSets();
-        combined_resource_sets_.resize(std::max(combined_resource_sets_.size(), stage_resource_sets.size()));
-    }
-
+    uint32_t descriptor_set_count = 0;
     for (const auto &shader : shaders_)
     {
         if (!shader)
@@ -40,19 +20,36 @@ void VulkanPipelineState::SetupDescriptorSetLayouts()
             continue;
         }
 
-        auto stage = shader->GetInfo()->GetStage();
+        auto *shader_resources = GetResourceTable(shader->GetInfo()->GetStage());
+        shader_resources->Initialize(*shader);
 
-        auto *shader_resources = GetResourceTable(stage);
-
-        const auto &stage_resource_sets = shader_resources->GetResourceSets();
-
-        for (auto set_id = 0u; set_id < stage_resource_sets.size(); set_id++)
+        for (const auto *binding : shader_resources->GetBindings())
         {
-            combined_resource_sets_[set_id].MergeWith(stage_resource_sets[set_id]);
+            if (binding->IsActive())
+            {
+                descriptor_set_count = std::max(descriptor_set_count, binding->GetReflection()->set + 1);
+            }
         }
     }
 
-    auto descriptor_set_count = combined_resource_sets_.size();
+    // merge the bindings of all stages. the sets must not move once bindings point to them, so they are sized first
+    combined_resource_sets_.resize(descriptor_set_count);
+    for (const auto &shader_resources : resource_table_)
+    {
+        if (!shader_resources)
+        {
+            continue;
+        }
+
+        for (auto *binding : shader_resources->GetBindings())
+        {
+            if (binding->IsActive())
+            {
+                combined_resource_sets_[binding->GetReflection()->set].AddBinding(binding);
+            }
+        }
+    }
+
     descriptor_sets_.resize(descriptor_set_count);
     descriptor_layouts_.resize(descriptor_set_count);
 

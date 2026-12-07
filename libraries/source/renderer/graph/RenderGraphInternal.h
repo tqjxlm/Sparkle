@@ -48,9 +48,8 @@ struct RenderGraph::Access
     std::optional<Vector4> clear;
     // make the bindings of the access's image, for shader accesses given binding members
     std::vector<RGBuilder::ImageBinding> bindings;
-    // of a PixelLocalRead request: the color slot it reads, and the bindings it makes only when lowered to Sampled
+    // of a PixelLocalRead request: the color slot it reads
     std::optional<uint8_t> pixel_local_slot = std::nullopt;
-    std::vector<RGBuilder::ImageBinding> sampled_bindings;
 
     // compiled
     std::vector<RHIImageBarrier> barriers;

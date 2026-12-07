@@ -22,7 +22,7 @@ namespace sparkle
 class Fsr3UpscalerPrepareInputsShader : public RHIShaderInfo
 {
     REGISTGER_SHADER(Fsr3UpscalerPrepareInputsShader, RHIShaderStage::Compute,
-                     "shaders/fsr/fsr3upscaler_prepare_inputs.cs.slang", "shader_main")
+                     "shaders/fsr/fsr3upscaler_prepare_inputs.cs.slang")
 
     BEGIN_SHADER_RESOURCE_TABLE(RHIShaderResourceTable)
 
@@ -45,7 +45,7 @@ class Fsr3UpscalerPrepareInputsShader : public RHIShaderInfo
 class Fsr3UpscalerLumaPyramidShader : public RHIShaderInfo
 {
     REGISTGER_SHADER(Fsr3UpscalerLumaPyramidShader, RHIShaderStage::Compute,
-                     "shaders/fsr/fsr3upscaler_luma_pyramid.cs.slang", "shader_main")
+                     "shaders/fsr/fsr3upscaler_luma_pyramid.cs.slang")
 
     BEGIN_SHADER_RESOURCE_TABLE(RHIShaderResourceTable)
 
@@ -66,7 +66,7 @@ class Fsr3UpscalerLumaPyramidShader : public RHIShaderInfo
 class Fsr3UpscalerShadingChangePyramidShader : public RHIShaderInfo
 {
     REGISTGER_SHADER(Fsr3UpscalerShadingChangePyramidShader, RHIShaderStage::Compute,
-                     "shaders/fsr/fsr3upscaler_shading_change_pyramid.cs.slang", "shader_main")
+                     "shaders/fsr/fsr3upscaler_shading_change_pyramid.cs.slang")
 
     BEGIN_SHADER_RESOURCE_TABLE(RHIShaderResourceTable)
 
@@ -92,7 +92,7 @@ class Fsr3UpscalerShadingChangePyramidShader : public RHIShaderInfo
 class Fsr3UpscalerShadingChangeShader : public RHIShaderInfo
 {
     REGISTGER_SHADER(Fsr3UpscalerShadingChangeShader, RHIShaderStage::Compute,
-                     "shaders/fsr/fsr3upscaler_shading_change.cs.slang", "shader_main")
+                     "shaders/fsr/fsr3upscaler_shading_change.cs.slang")
 
     BEGIN_SHADER_RESOURCE_TABLE(RHIShaderResourceTable)
 
@@ -108,7 +108,7 @@ class Fsr3UpscalerShadingChangeShader : public RHIShaderInfo
 class Fsr3UpscalerPrepareReactivityShader : public RHIShaderInfo
 {
     REGISTGER_SHADER(Fsr3UpscalerPrepareReactivityShader, RHIShaderStage::Compute,
-                     "shaders/fsr/fsr3upscaler_prepare_reactivity.cs.slang", "shader_main")
+                     "shaders/fsr/fsr3upscaler_prepare_reactivity.cs.slang")
 
     BEGIN_SHADER_RESOURCE_TABLE(RHIShaderResourceTable)
 
@@ -134,7 +134,7 @@ class Fsr3UpscalerPrepareReactivityShader : public RHIShaderInfo
 class Fsr3UpscalerLumaInstabilityShader : public RHIShaderInfo
 {
     REGISTGER_SHADER(Fsr3UpscalerLumaInstabilityShader, RHIShaderStage::Compute,
-                     "shaders/fsr/fsr3upscaler_luma_instability.cs.slang", "shader_main")
+                     "shaders/fsr/fsr3upscaler_luma_instability.cs.slang")
 
     BEGIN_SHADER_RESOURCE_TABLE(RHIShaderResourceTable)
 
@@ -157,7 +157,7 @@ class Fsr3UpscalerLumaInstabilityShader : public RHIShaderInfo
 class Fsr3UpscalerAccumulateShader : public RHIShaderInfo
 {
     REGISTGER_SHADER(Fsr3UpscalerAccumulateShader, RHIShaderStage::Compute,
-                     "shaders/fsr/fsr3upscaler_accumulate.cs.slang", "shader_main")
+                     "shaders/fsr/fsr3upscaler_accumulate.cs.slang")
 
     BEGIN_SHADER_RESOURCE_TABLE(RHIShaderResourceTable)
 
@@ -190,8 +190,7 @@ constexpr uint32_t CompiledPermutation =
 
 class FsrPrepareDepthShader : public RHIShaderInfo
 {
-    REGISTGER_SHADER(FsrPrepareDepthShader, RHIShaderStage::Compute, "shaders/fsr/fsr_prepare_depth.cs.slang",
-                     "shader_main")
+    REGISTGER_SHADER(FsrPrepareDepthShader, RHIShaderStage::Compute, "shaders/fsr/fsr_prepare_depth.cs.slang")
 
     BEGIN_SHADER_RESOURCE_TABLE(RHIShaderResourceTable)
 

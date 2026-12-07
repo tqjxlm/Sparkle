@@ -30,10 +30,7 @@ if (NOT ENABLE_FSR)
     file(REMOVE_RECURSE "${OUTPUT_SHADER_DIRECTORY}/fsr")
 endif()
 
-# the FSR 3.1 upscaler passes (shaders/fsr) compile AMD's HLSL. for SPIR-V, -preserve-params keeps every resource it
-# declares, so the bindings stay dense and match the passes' resource tables even where an option leaves one unused.
-# it needs -O0: slang's SPIR-V optimizer strips unused resources regardless, and the driver optimizes the shaders anyway.
-# Metal binds by name and needs no density, and slang crashes on -preserve-params for the metal target.
+# the FSR 3.1 upscaler passes (shaders/fsr) compile AMD's HLSL
 set(FFX_SHADER_DIRECTORY ${CMAKE_SOURCE_DIR}/thirdparty/FidelityFX)
 set(FFX_SLANGC_FLAGS -I ${FFX_SHADER_DIRECTORY}/upscalers/fsr3/internal/shaders
     -I ${FFX_SHADER_DIRECTORY}/upscalers/fsr3/include/gpu)
@@ -48,7 +45,6 @@ macro(get_shader_directory_flags SUB_PATH_NAME)
         set(SLANG_DIRECTORY_SPIRV_FLAGS -capability spvRayQueryKHR)
     elseif ("${SUB_PATH_NAME}" STREQUAL "fsr")
         set(SLANG_DIRECTORY_FLAGS ${FFX_SLANGC_FLAGS})
-        set(SLANG_DIRECTORY_SPIRV_FLAGS -preserve-params -O0)
     endif()
 endmacro()
 
@@ -107,7 +103,7 @@ foreach(SLANG ${SLANG_SOURCE_FILES})
         set(SPIRV_COMMAND ${SHADER_COMPILER} ${SLANG} --format spirv --output ${SPIRV} --depfile ${DEPFILE} ${SLANGC_FLAGS} ${SHADER_DEFINES} ${VARIANT_FLAG} -I ${CMAKE_CURRENT_SOURCE_DIR}/include ${SLANG_DIRECTORY_FLAGS} ${SLANG_DIRECTORY_SPIRV_FLAGS})
         list(JOIN SPIRV_COMMAND " " SPIRV_COMMAND_LINE)
         add_custom_command(
-            OUTPUT ${SPIRV}
+            OUTPUT ${SPIRV} ${SPIRV}.json
             COMMAND ${SPIRV_COMMAND}
             COMMENT "Compiling ${SHADER_NAME}${VARIANT_SUFFIX} to SPIRV: ${SPIRV_COMMAND_LINE}"
             DEPENDS ${SLANG} ${SHADER_COMPILER}
@@ -148,7 +144,7 @@ if (ENABLE_METAL)
                 set(MSL_COMMAND ${SHADER_COMPILER} ${SPIRV} --format msl --output ${MSL} ${MSL_PLATFORM_FLAGS})
                 list(JOIN MSL_COMMAND " " MSL_COMMAND_LINE)
                 add_custom_command(
-                    OUTPUT ${MSL}
+                    OUTPUT ${MSL} ${MSL}.json
                     COMMAND ${MSL_COMMAND}
                     COMMENT "Compiling ${SHADER_NAME}${VARIANT_SUFFIX} to Metal: ${MSL_COMMAND_LINE}"
                     DEPENDS ${SPIRV} ${SHADER_COMPILER}
@@ -159,7 +155,7 @@ if (ENABLE_METAL)
                 set(MSL_COMMAND ${SHADER_COMPILER} ${SLANG} --format msl --output ${MSL} --depfile ${DEPFILE} ${SLANGC_FLAGS} ${SHADER_DEFINES} ${VARIANT_FLAG} -I ${CMAKE_CURRENT_SOURCE_DIR}/include ${SLANG_DIRECTORY_FLAGS})
                 list(JOIN MSL_COMMAND " " MSL_COMMAND_LINE)
                 add_custom_command(
-                    OUTPUT ${MSL}
+                    OUTPUT ${MSL} ${MSL}.json
                     COMMAND ${MSL_COMMAND}
                     COMMENT "Compiling ${SHADER_NAME}${VARIANT_SUFFIX} to Metal: ${MSL_COMMAND_LINE}"
                     DEPENDS ${SLANG} ${SHADER_COMPILER}

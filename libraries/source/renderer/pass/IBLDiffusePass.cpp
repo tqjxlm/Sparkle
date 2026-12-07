@@ -11,8 +11,7 @@ namespace sparkle
 {
 class IBLDiffuseMapComputeShader : public RHIShaderInfo
 {
-    REGISTGER_SHADER(IBLDiffuseMapComputeShader, RHIShaderStage::Compute, "shaders/screen/ibl_diffuse.cs.slang",
-                     "shader_main")
+    REGISTGER_SHADER(IBLDiffuseMapComputeShader, RHIShaderStage::Compute, "shaders/screen/ibl_diffuse.cs.slang")
 
     BEGIN_SHADER_RESOURCE_TABLE(RHIShaderResourceTable)
 
