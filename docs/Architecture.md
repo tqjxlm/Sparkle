@@ -31,6 +31,7 @@ shaders/                  Slang sources: standard/ raster, ray_trace/ path trace
                           metalfx/ and fsr/ the MetalFX and FSR passes
 resources/                packaged assets (packed/) and default config
 tests/                    test cases, evaluators, registry.json and coverage.csv (see Test.md)
+tools/                    standalone host tools: shader_compiler/ (see ShaderCompiler.md)
 dev/                      validation, CI generator and developer tools
 ide/                      IDE config templates
 thirdparty/               dependencies as git submodules, plus a vendored FidelityFX subset

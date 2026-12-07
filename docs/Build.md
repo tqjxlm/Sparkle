@@ -36,7 +36,7 @@ python3 build.py --framework ios --apple_auto_sign --generate_only
 
 The windows glfw build compiles with the clang-cl bundled in Visual Studio (`VC/Tools/Llvm`), never another clang-cl on `PATH`, because the MSVC STL accepts only the clang version it ships with (`error STL1000: Unexpected compiler version`).
 
-The android build needs Android Studio Quail 4 or newer and JDK 17 or newer (Android Gradle Plugin 9.4).
+The android build needs Android Studio Quail 4 or newer and JDK 17 or newer (Android Gradle Plugin 9.4). It also builds the [shader compiler](ShaderCompiler.md#host-tool) for the build host, which takes the host's default C++ compiler and make (Xcode's on macOS), or Visual Studio on Windows.
 
 ### Installed Dependencies
 
@@ -76,7 +76,7 @@ The build finds prerequisites on its own and installs the ones it can. Point it 
 [prerequisites.json](../prerequisites.json) pins the versions an installed SDK must not change:
 
 * **Vulkan headers**: every Vulkan framework compiles against the [Vulkan-Headers](https://github.com/KhronosGroup/Vulkan-Headers.git) submodule at the SDK version, never the SDK's or NDK's headers. Bump both together.
-* **slangc**: installed into `build_cache`, replacing any other version there. A version change recompiles every shader.
+* **Slang**: the release is installed into `build_cache`, replacing any other version there, and the [shader compiler](ShaderCompiler.md) links it. A version change rebuilds the shader compiler, which recompiles every shader.
 * **Android CMake**: the android native build runs the SDK's `cmake;<version>` package at the pinned version, installed through `sdkmanager` when missing, with the pinned ninja (the package's own ninja cannot build C++20 module sources).
 * **ISPC** compiles the cook's block encoder kernels, only for the frameworks that can cook (glfw, macos).
 
@@ -182,4 +182,4 @@ Run `python3 build.py --framework=android --generate_only`, open `build_system/a
 
 * [build.py](../build.py) orchestrates setup and the stages; [build_system/builder_factory.py](../build_system/builder_factory.py) creates the framework's `FrameworkBuilder` ([builder_interface.py](../build_system/builder_interface.py)), implemented in `build_system/<framework>/build.py`.
 * [build_system/prerequisites.py](../build_system/prerequisites.py) finds and installs CMake, Ninja, the Vulkan SDK and the pinned tools.
-* Shaders compile from Slang to SPIR-V for Vulkan and directly to MSL for Metal, except `ray_trace/` shaders, which go through SPIR-V and spirv-cross ([shaders/CMakeLists.txt](../shaders/CMakeLists.txt)). A shader error on Metal can therefore come from either step's log.
+* Shaders compile with the [shader compiler](ShaderCompiler.md), a host tool built as a nested CMake project: from Slang to SPIR-V for Vulkan and directly to MSL for Metal, except `ray_trace/` shaders, which go through SPIR-V and SPIRV-Cross ([shaders/CMakeLists.txt](../shaders/CMakeLists.txt)). A shader error on Metal can therefore come from either step's log.

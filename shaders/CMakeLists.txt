@@ -11,12 +11,7 @@ endif()
 
 message("Vulkan SDK from environment " $ENV{VULKAN_SDK})
 
-find_program(SPIRV_CROSS spirv-cross HINTS /usr/bin /usr/local/bin $ENV{VULKAN_SDK}/Bin/ $ENV{VULKAN_SDK}/Bin32/)
-if(DEFINED ENV{SLANGC})
-    set(SLANGC $ENV{SLANGC})
-else()
-    find_program(SLANGC slangc HINTS /usr/bin /usr/local/bin)
-endif()
+include(${CMAKE_SOURCE_DIR}/cmake/ShaderCompiler.cmake)
 
 set(OUTPUT_SHADER_DIRECTORY ${PROJECT_RESOURCE_DIRECTORY}/shaders)
 file(MAKE_DIRECTORY "${OUTPUT_SHADER_DIRECTORY}/standard")
@@ -35,29 +30,18 @@ if (NOT ENABLE_FSR)
     file(REMOVE_RECURSE "${OUTPUT_SHADER_DIRECTORY}/fsr")
 endif()
 
-file(GLOB_RECURSE SLANG_INCLUDE_FILES CONFIGURE_DEPENDS
-    "${CMAKE_CURRENT_SOURCE_DIR}/include/*.h.slang"
-)
-
 # the FSR 3.1 upscaler passes (shaders/fsr) compile AMD's HLSL. for SPIR-V, -preserve-params keeps every resource it
 # declares, so the bindings stay dense and match the passes' resource tables even where an option leaves one unused.
 # it needs -O0: slang's SPIR-V optimizer strips unused resources regardless, and the driver optimizes the shaders anyway.
-# Metal binds by name and needs no density, and slangc crashes on -preserve-params for the metal target.
+# Metal binds by name and needs no density, and slang crashes on -preserve-params for the metal target.
 set(FFX_SHADER_DIRECTORY ${CMAKE_SOURCE_DIR}/thirdparty/FidelityFX)
-file(GLOB_RECURSE FFX_SHADER_FILES CONFIGURE_DEPENDS
-    "${FFX_SHADER_DIRECTORY}/api/internal/gpu/*.h"
-    "${FFX_SHADER_DIRECTORY}/upscalers/fsr3/include/gpu/*.h"
-    "${FFX_SHADER_DIRECTORY}/*.hlsl"
-    "${CMAKE_CURRENT_SOURCE_DIR}/fsr/*.h.slang"
-)
 set(FFX_SLANGC_FLAGS -I ${FFX_SHADER_DIRECTORY}/upscalers/fsr3/internal/shaders
     -I ${FFX_SHADER_DIRECTORY}/upscalers/fsr3/include/gpu)
 
-# extra slangc flags of the shaders in one subdirectory, for every target and for SPIR-V alone, and their dependencies
+# extra slang options of the shaders in one subdirectory, for every target and for SPIR-V alone
 macro(get_shader_directory_flags SUB_PATH_NAME)
     set(SLANG_DIRECTORY_FLAGS)
     set(SLANG_DIRECTORY_SPIRV_FLAGS)
-    set(SLANG_DIRECTORY_DEPENDS)
     if ("${SUB_PATH_NAME}" STREQUAL "ray_trace")
         # ray query is not part of the base profile, so slang upgrades the profile itself and warns.
         # requesting the capability explicitly emits the same SPIR-V without the warning.
@@ -65,7 +49,6 @@ macro(get_shader_directory_flags SUB_PATH_NAME)
     elseif ("${SUB_PATH_NAME}" STREQUAL "fsr")
         set(SLANG_DIRECTORY_FLAGS ${FFX_SLANGC_FLAGS})
         set(SLANG_DIRECTORY_SPIRV_FLAGS -preserve-params -O0)
-        set(SLANG_DIRECTORY_DEPENDS ${FFX_SHADER_FILES})
     endif()
 endmacro()
 
@@ -101,6 +84,10 @@ macro(get_shader_variant_flags DEFINE)
     endif()
 endmacro()
 
+# the compiler's depfiles list the files each shader includes. they stay out of the output directory, which the
+# package copies as is
+set(SHADER_DEPFILE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/depfiles)
+
 set(ALL_SPIRV_OUTPUTS)
 
 # stage 1: slang->spirv
@@ -109,19 +96,6 @@ foreach(SLANG ${SLANG_SOURCE_FILES})
     cmake_path(RELATIVE_PATH SLANG BASE_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR} OUTPUT_VARIABLE FILE_PATH_RELATIVE)
     get_shader_variants(${FILE_PATH_RELATIVE} VARIANT_DEFINES)
 
-    string(REPLACE "." ";" PARTS ${SHADER_NAME})
-    list(GET PARTS 1 SHADER_TYPE)
-
-    if (SHADER_TYPE STREQUAL "vs")
-        set(STAGE "vertex")
-    elseif (SHADER_TYPE STREQUAL "ps")
-        set(STAGE "fragment")
-    elseif (SHADER_TYPE STREQUAL "cs")
-        set(STAGE "compute")
-    else()
-        message(FATAL_ERROR "Invalid shader file name, please provide a valid shader type (vs, ps, cs): " ${SLANG})
-    endif()
-
     cmake_path(GET SLANG PARENT_PATH SLANG_PARENT_PATH)
     cmake_path(GET SLANG_PARENT_PATH FILENAME SLANG_SUB_PATH_NAME)
     get_shader_directory_flags(${SLANG_SUB_PATH_NAME})
@@ -129,11 +103,16 @@ foreach(SLANG ${SLANG_SOURCE_FILES})
     foreach(DEFINE "" ${VARIANT_DEFINES})
         get_shader_variant_flags("${DEFINE}")
         set(SPIRV "${OUTPUT_SHADER_DIRECTORY}/${FILE_PATH_RELATIVE}${VARIANT_SUFFIX}.spv")
+        set(DEPFILE "${SHADER_DEPFILE_DIRECTORY}/${FILE_PATH_RELATIVE}${VARIANT_SUFFIX}.spv.d")
+        set(SPIRV_COMMAND ${SHADER_COMPILER} ${SLANG} --format spirv --output ${SPIRV} --depfile ${DEPFILE} ${SLANGC_FLAGS} ${SHADER_DEFINES} ${VARIANT_FLAG} -I ${CMAKE_CURRENT_SOURCE_DIR}/include ${SLANG_DIRECTORY_FLAGS} ${SLANG_DIRECTORY_SPIRV_FLAGS})
+        list(JOIN SPIRV_COMMAND " " SPIRV_COMMAND_LINE)
         add_custom_command(
             OUTPUT ${SPIRV}
-            COMMAND ${SLANGC} ${SLANG} -target spirv -o ${SPIRV} -entry shader_main ${SLANGC_FLAGS} ${SHADER_DEFINES} ${VARIANT_FLAG} -I ${CMAKE_CURRENT_SOURCE_DIR}/include -profile spirv_1_3 ${SLANG_DIRECTORY_FLAGS} ${SLANG_DIRECTORY_SPIRV_FLAGS}
-            COMMENT "Compiling ${SHADER_NAME}${VARIANT_SUFFIX} to SPIRV: ${SLANGC} ${SLANG} -target spirv -o ${SPIRV} -entry shader_main ${SLANGC_FLAGS} ${SHADER_DEFINES} ${VARIANT_FLAG} -I ${CMAKE_CURRENT_SOURCE_DIR}/include -profile spirv_1_3 ${SLANG_DIRECTORY_FLAGS} ${SLANG_DIRECTORY_SPIRV_FLAGS}"
-            DEPENDS ${SLANG} ${SLANG_INCLUDE_FILES} ${SLANGC} ${SLANG_DIRECTORY_DEPENDS}
+            COMMAND ${SPIRV_COMMAND}
+            COMMENT "Compiling ${SHADER_NAME}${VARIANT_SUFFIX} to SPIRV: ${SPIRV_COMMAND_LINE}"
+            DEPENDS ${SLANG} ${SHADER_COMPILER}
+            DEPFILE ${DEPFILE}
+            VERBATIM
         )
         list(APPEND ALL_SPIRV_OUTPUTS ${SPIRV})
     endforeach()
@@ -149,7 +128,7 @@ if (ENABLE_METAL)
     set(ALL_MTL_OUTPUTS)
 
     if (IOS)
-        set(SPIRV_CROSS_FLAGS ${SPIRV_CROSS_FLAGS} --msl-ios)
+        set(MSL_PLATFORM_FLAGS --platform ios)
     endif()
 
     foreach(SLANG ${SLANG_SOURCE_FILES})
@@ -157,41 +136,35 @@ if (ENABLE_METAL)
         cmake_path(RELATIVE_PATH SLANG BASE_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR} OUTPUT_VARIABLE FILE_PATH_RELATIVE)
         get_shader_variants(${FILE_PATH_RELATIVE} VARIANT_DEFINES)
 
-        string(REPLACE "." ";" PARTS ${SHADER_NAME})
-        list(GET PARTS 1 SHADER_TYPE)
-        if (SHADER_TYPE STREQUAL "vs")
-            set(STAGE "vertex")
-        elseif (SHADER_TYPE STREQUAL "ps")
-            set(STAGE "fragment")
-        else()
-            set(STAGE "compute")
-        endif()
-
         cmake_path(GET SLANG PARENT_PATH PATH_NAME)
         cmake_path(GET PATH_NAME FILENAME SUB_PATH_NAME)
         get_shader_directory_flags(${SUB_PATH_NAME})
-        if (SUB_PATH_NAME STREQUAL "ray_trace")
-            # ray trace shaders need bindless
-            set(SPIRV_CROSS_FLAGS ${SPIRV_CROSS_FLAGS} --msl-argument-buffer-tier 2 --msl-texture-buffer-native)
-        endif()
 
         foreach(DEFINE "" ${VARIANT_DEFINES})
             get_shader_variant_flags("${DEFINE}")
             set(SPIRV "${OUTPUT_SHADER_DIRECTORY}/${FILE_PATH_RELATIVE}${VARIANT_SUFFIX}.spv")
             set(MSL "${OUTPUT_SHADER_DIRECTORY}/${FILE_PATH_RELATIVE}${VARIANT_SUFFIX}.metal")
             if (SUB_PATH_NAME STREQUAL "ray_trace")
+                set(MSL_COMMAND ${SHADER_COMPILER} ${SPIRV} --format msl --output ${MSL} ${MSL_PLATFORM_FLAGS})
+                list(JOIN MSL_COMMAND " " MSL_COMMAND_LINE)
                 add_custom_command(
                     OUTPUT ${MSL}
-                    COMMAND ${SPIRV_CROSS} --msl ${SPIRV} --output ${MSL} --msl-version 30000 --flip-vert-y ${SPIRV_CROSS_FLAGS}
-                    COMMENT "Compiling ${SHADER_NAME}${VARIANT_SUFFIX} to Metal: ${SPIRV_CROSS} --msl ${SPIRV} --output ${MSL} --msl-version 30000 --flip-vert-y ${SPIRV_CROSS_FLAGS}"
-                    DEPENDS ${SPIRV}
+                    COMMAND ${MSL_COMMAND}
+                    COMMENT "Compiling ${SHADER_NAME}${VARIANT_SUFFIX} to Metal: ${MSL_COMMAND_LINE}"
+                    DEPENDS ${SPIRV} ${SHADER_COMPILER}
+                    VERBATIM
                 )
             else()
+                set(DEPFILE "${SHADER_DEPFILE_DIRECTORY}/${FILE_PATH_RELATIVE}${VARIANT_SUFFIX}.metal.d")
+                set(MSL_COMMAND ${SHADER_COMPILER} ${SLANG} --format msl --output ${MSL} --depfile ${DEPFILE} ${SLANGC_FLAGS} ${SHADER_DEFINES} ${VARIANT_FLAG} -I ${CMAKE_CURRENT_SOURCE_DIR}/include ${SLANG_DIRECTORY_FLAGS})
+                list(JOIN MSL_COMMAND " " MSL_COMMAND_LINE)
                 add_custom_command(
                     OUTPUT ${MSL}
-                    COMMAND ${SLANGC} ${SLANG} -target metal -o ${MSL} -entry shader_main -stage ${STAGE} ${SLANGC_FLAGS} ${SHADER_DEFINES} ${VARIANT_FLAG} -I ${CMAKE_CURRENT_SOURCE_DIR}/include ${SLANG_DIRECTORY_FLAGS}
-                    COMMENT "Compiling ${SHADER_NAME}${VARIANT_SUFFIX} to Metal: ${SLANGC} ${SLANG} -target metal -o ${MSL} -entry shader_main -stage ${STAGE} ${SLANGC_FLAGS} ${SHADER_DEFINES} ${VARIANT_FLAG} -I ${CMAKE_CURRENT_SOURCE_DIR}/include ${SLANG_DIRECTORY_FLAGS}"
-                    DEPENDS ${SLANG} ${SLANG_INCLUDE_FILES} ${SLANGC} ${SLANG_DIRECTORY_DEPENDS}
+                    COMMAND ${MSL_COMMAND}
+                    COMMENT "Compiling ${SHADER_NAME}${VARIANT_SUFFIX} to Metal: ${MSL_COMMAND_LINE}"
+                    DEPENDS ${SLANG} ${SHADER_COMPILER}
+                    DEPFILE ${DEPFILE}
+                    VERBATIM
                 )
             endif()
             list(APPEND ALL_MTL_OUTPUTS ${MSL})
@@ -202,6 +175,8 @@ if (ENABLE_METAL)
         compile-metal-shaders ALL
         DEPENDS ${ALL_MTL_OUTPUTS}
     )
+
+    add_dependencies(compile-metal-shaders shader-compiler)
 
     add_dependencies(cook-resources compile-metal-shaders)
 
@@ -250,6 +225,8 @@ else()
         compile-shaders ALL
         DEPENDS ${ALL_SPIRV_OUTPUTS}
     )
+
+    add_dependencies(compile-shaders shader-compiler)
 
     add_dependencies(cook-resources compile-shaders)
 
