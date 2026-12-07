@@ -143,6 +143,7 @@ jobs:
               - 'frameworks/**'
               - 'shaders/**'
               - 'thirdparty/**'
+              - 'tools/**'
               - 'build_system/**'
               - 'resources/**'
               - 'dev/**'

@@ -1,8 +1,11 @@
-"""Run clang-tidy (using .clang-tidy) over all first-party sources in a compile database.
+"""Run clang-tidy (using .clang-tidy) over all first-party sources in a build's compile databases.
 
 The compile database comes from a CMake configure, e.g.:
 
     python3 build.py --framework glfw --clangd
+
+The configure also sets up the shader compiler's nested build (tools/shader_compiler) in the
+shader_compiler subdirectory, whose compile database covers the tool's sources.
 
 Usage:
     python3 dev/check_tidy.py                 # report violations, exit 1 if any
@@ -25,7 +28,10 @@ CLANG_TIDY_PIP_SPEC = "clang-tidy==22.1.7"
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_BUILD_DIR = os.path.join(REPO_ROOT, "build_system", "glfw", "output")
 
-FIRST_PARTY_DIRS = ("libraries", "frameworks", "tests")
+FIRST_PARTY_DIRS = ("libraries", "frameworks", "tests", "tools")
+
+# the nested build of the shader compiler inside the build directory (cmake/ShaderCompiler.cmake)
+SHADER_COMPILER_BUILD_DIR = "shader_compiler"
 
 
 def find_clang_tidy():
@@ -55,21 +61,27 @@ def find_clang_tidy():
 
 
 def first_party_files(build_dir):
-    db_path = os.path.join(build_dir, "compile_commands.json")
-    if not os.path.exists(db_path):
-        print(f"ERROR: {db_path} not found. "
+    """Sorted (source, directory of the compile database that compiles it) pairs of every first-party source."""
+    engine_db_path = os.path.join(build_dir, "compile_commands.json")
+    if not os.path.exists(engine_db_path):
+        print(f"ERROR: {engine_db_path} not found. "
               "Generate it with: python3 build.py --framework glfw --clangd")
         return None
 
-    with open(db_path) as db_file:
-        entries = json.load(db_file)
+    files = {}
+    for db_dir in (build_dir, os.path.join(build_dir, SHADER_COMPILER_BUILD_DIR)):
+        db_path = os.path.join(db_dir, "compile_commands.json")
+        if not os.path.exists(db_path):
+            continue
 
-    files = set()
-    for entry in entries:
-        rel = os.path.relpath(entry["file"], REPO_ROOT)
-        if rel.startswith(FIRST_PARTY_DIRS):
-            files.add(entry["file"])
-    return sorted(files)
+        with open(db_path) as db_file:
+            entries = json.load(db_file)
+
+        for entry in entries:
+            rel = os.path.relpath(entry["file"], REPO_ROOT)
+            if rel.startswith(FIRST_PARTY_DIRS):
+                files[entry["file"]] = db_dir
+    return sorted(files.items())
 
 
 def compiler_args():
@@ -100,8 +112,9 @@ def main():
 
     extra_args = compiler_args()
 
-    def check(file):
-        command = [clang_tidy, "-p", args.build_dir, "--quiet"] + extra_args + [file]
+    def check(file_and_db_dir):
+        file, db_dir = file_and_db_dir
+        command = [clang_tidy, "-p", db_dir, "--quiet"] + extra_args + [file]
         result = subprocess.run(command,
                                 capture_output=True, text=True)
         return file, result.returncode, result.stdout + result.stderr
