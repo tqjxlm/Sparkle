@@ -415,6 +415,7 @@ void SceneRenderProxy::SetCamera(CameraRenderProxy *camera)
     if (camera_)
     {
         camera_->MarkPixelDirty();
+        camera_->MarkCameraCut();
     }
 }
 

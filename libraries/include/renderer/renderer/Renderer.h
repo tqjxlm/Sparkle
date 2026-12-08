@@ -2,6 +2,7 @@
 
 #include "core/math/Types.h"
 #include "renderer/RenderConfig.h"
+#include "renderer/graph/RGHistoryStore.h"
 #include "renderer/graph/RGPassTimers.h"
 #include "renderer/graph/RenderGraph.h"
 #include "renderer/pass/PostChain.h"
@@ -118,5 +119,8 @@ private:
 
     // times the raster passes of the renderer's graphs across frames
     RGPassTimers graph_pass_timers_;
+
+    // the history of the renderer's graphs, invalidated on a camera cut
+    RGHistoryStore graph_history_;
 };
 } // namespace sparkle

@@ -3,6 +3,7 @@
 #include "RGCheck.h"
 #include "RenderGraphInternal.h"
 #include "renderer/RenderConfig.h"
+#include "renderer/graph/RGHistoryStore.h"
 #include "renderer/graph/RGPassTimers.h"
 #include "renderer/graph/RGTexturePool.h"
 #include "rhi/RHI.h"
@@ -457,8 +458,8 @@ bool RGPassContext::IsPixelLocal(RGTexture texture) const
     return read->IsPixelLocal();
 }
 
-RenderGraph::RenderGraph(RHIContext *rhi, RGTexturePool &pool, const RenderConfig &config)
-    : rhi_(rhi), pool_(pool), resolution_(config.GetResolution()), cull_(config.render_graph_cull),
+RenderGraph::RenderGraph(RHIContext *rhi, RGTexturePool &pool, const RenderConfig &config, RGHistoryStore *history)
+    : rhi_(rhi), pool_(pool), history_(history), resolution_(config.GetResolution()), cull_(config.render_graph_cull),
       merge_(config.render_graph_merge), memoryless_(config.render_graph_memoryless),
       pixel_local_(config.render_graph_pixel_local && rhi->SupportsPixelLocalRead()),
       full_barriers_(config.render_graph_full_barriers),
@@ -466,6 +467,10 @@ RenderGraph::RenderGraph(RHIContext *rhi, RGTexturePool &pool, const RenderConfi
                                                        : rhi->GetTileBudget()),
       tile_budget_split_(config.render_graph_tile_budget_split)
 {
+    if (history_)
+    {
+        history_->BeginGraph();
+    }
 }
 
 RenderGraph::~RenderGraph()
@@ -474,33 +479,52 @@ RenderGraph::~RenderGraph()
     {
         pool_.EndGraph();
     }
+    if (history_)
+    {
+        history_->EndGraph();
+    }
 }
 
-RGTexture RenderGraph::CreateTexture(std::string name, const RGTextureDesc &desc)
+Vector2UInt RenderGraph::ResolveSize(const std::string &name, const RGTextureDesc &desc) const
 {
-    Texture texture{.name = std::move(name), .desc = desc, .imported = nullptr};
+    Vector2UInt size = Vector2UInt::Zero();
     switch (desc.size_class)
     {
     case RGSizeClass::Scene:
-        texture.width = resolution_.scene.x();
-        texture.height = resolution_.scene.y();
+        size = resolution_.scene;
         break;
     case RGSizeClass::Output:
-        texture.width = resolution_.output.x();
-        texture.height = resolution_.output.y();
+        size = resolution_.output;
         break;
     case RGSizeClass::Absolute:
-        texture.width = desc.width;
-        texture.height = desc.height;
+        size = Vector2UInt(desc.width, desc.height);
         break;
     default:
         UnImplemented(desc.size_class);
     }
-    RGCheck(desc.format != PixelFormat::Count && texture.width > 0 && texture.height > 0, "{} has no format or size",
-            texture.name);
+    RGCheck(desc.format != PixelFormat::Count && size.x() > 0 && size.y() > 0, "{} has no format or size", name);
+    return size;
+}
 
-    textures_.push_back(std::move(texture));
+RGTexture RenderGraph::CreateTexture(std::string name, const RGTextureDesc &desc)
+{
+    const auto size = ResolveSize(name, desc);
+    textures_.push_back(
+        {.name = std::move(name), .desc = desc, .imported = nullptr, .width = size.x(), .height = size.y()});
     return {.index = static_cast<uint32_t>(textures_.size() - 1)};
+}
+
+RGHistory RenderGraph::History(const std::string &key, const RGTextureDesc &desc, RHIImage::ImageUsage usages)
+{
+    RGCheck(history_ != nullptr, "history {} needs a graph with a history store", key);
+    const auto size = ResolveSize(key, desc);
+    const auto images =
+        history_->Acquire(key, {.format = desc.format, .width = size.x(), .height = size.y(), .usages = usages});
+    const RGHistory history{.current = Import(key, images.current),
+                            .previous = Import(key + "Previous", images.previous),
+                            .valid = images.valid};
+    histories_.push_back(history);
+    return history;
 }
 
 RGTexture RenderGraph::Import(std::string name, const RHIResourceRef<RHIImage> &image)
@@ -635,6 +659,15 @@ void RenderGraph::Compile()
 
 void RenderGraph::Validate() const
 {
+    // a history's current texture holds nothing before a pass writes it, and its previous one is the frame before
+    std::vector<bool> history_current(textures_.size(), false);
+    std::vector<bool> history_previous(textures_.size(), false);
+    for (const auto &history : histories_)
+    {
+        history_current[history.current.index] = true;
+        history_previous[history.previous.index] = true;
+    }
+
     std::vector<bool> written(textures_.size(), false);
     for (const auto &pass : passes_)
     {
@@ -645,14 +678,22 @@ void RenderGraph::Validate() const
 
         for (const auto &access : pass.accesses)
         {
-            const auto &texture = textures_[access.texture.index];
-            RGCheck(texture.imported || written[access.texture.index] || !ReadsContents(access.access),
+            const auto index = access.texture.index;
+            const auto &texture = textures_[index];
+            RGCheck((texture.imported && !history_current[index]) || written[index] || !ReadsContents(access.access),
                     "pass {} reads {} before any pass writes it", pass.name, texture.name);
-            written[access.texture.index] = written[access.texture.index] || access.access.HasWrite();
+            RGCheck(!history_previous[index] || !access.access.HasWrite(),
+                    "pass {} writes {}, the previous frame of a history", pass.name, texture.name);
+            written[index] = written[index] || access.access.HasWrite();
             RGCheck(!access.pixel_local_slot || !Declares(pass.accesses, *access.pixel_local_slot, &Access::slot),
                     "pass {} reads slot {} pixel-locally, which it writes", pass.name,
                     access.pixel_local_slot.value_or(0));
         }
+    }
+
+    for (const auto &history : histories_)
+    {
+        RGCheck(written[history.current.index], "history {} is not written", textures_[history.current.index].name);
     }
 }
 

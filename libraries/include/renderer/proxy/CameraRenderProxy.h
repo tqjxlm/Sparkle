@@ -93,6 +93,23 @@ public:
         return pixels_dirty_;
     }
 
+    void MarkCameraCut()
+    {
+        camera_cut_ = 1;
+    }
+
+    // the view does not continue the frames before it: the proxy renders its first frame or became the active camera.
+    // it stays set until the renderer consumes it.
+    [[nodiscard]] bool IsCameraCut() const
+    {
+        return camera_cut_;
+    }
+
+    void ClearCameraCut()
+    {
+        camera_cut_ = 0;
+    }
+
     [[nodiscard]] auto GetAttribute() const
     {
         return state_;
@@ -184,5 +201,6 @@ private:
     uint32_t attribute_dirty_ : 1 = 1;
     uint32_t need_cpu_frame_buffer_ : 1 = 0;
     uint32_t vp_initialized_ : 1 = 0;
+    uint32_t camera_cut_ : 1 = 1;
 };
 } // namespace sparkle

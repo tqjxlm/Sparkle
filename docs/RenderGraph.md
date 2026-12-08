@@ -26,6 +26,7 @@ A frame on the render thread: `Renderer::Tick` updates host-side data (and resiz
 | --- | --- | --- |
 | Graph core | [RenderGraph.h](../libraries/include/renderer/graph/RenderGraph.h) (`RenderGraph`, `RGBuilder`, the pass contexts, `RGTexture`/`RGBuffer`/`RGAccelerationStructure`) | building, compiling, executing and dumping one frame |
 | Transient images | [RGTexturePool.h](../libraries/include/renderer/graph/RGTexturePool.h) | images behind transients, kept across frames and renderer recreation; `RenderFramework` owns it |
+| History | [RGHistoryStore.h](../libraries/include/renderer/graph/RGHistoryStore.h) | the ping-pong images behind `History`, kept across frames by the renderer |
 | Pass timing | [RGPassTimers.h](../libraries/include/renderer/graph/RGPassTimers.h) | GPU timers per physical pass, kept across frames by the renderer |
 | Errors | [RGError.h](../libraries/include/renderer/graph/RGError.h) | always-on checks; `RGErrorsThrow` makes them throw under test |
 | Renderers | [Renderer.h](../libraries/include/renderer/renderer/Renderer.h), [RasterRenderer.h](../libraries/include/renderer/renderer/RasterRenderer.h), [PostChain.h](../libraries/include/renderer/pass/PostChain.h) | the frame template, the shared Forward/Deferred base and the post chain every renderer ends with |
@@ -59,9 +60,30 @@ A renderer composes these in `BuildGraph(graph)`, which returns the texture the 
 ### Resources
 
 * **Transients** (`CreateTexture`) live within the frame. Their size is a size class (`Scene`, `Output`, or `Absolute`) resolved against the frame's `RenderResolution`, and their usage flags are the union of the accesses declared on them. A transient is a single-sampled 2D texture with one mip.
-* **Imports** (`Import`) bring in anything persistent: history and accumulators, IBL and sky maps, the back buffer, staging buffers, the TLAS. Every buffer and acceleration structure is an import. Importing one image twice returns the first texture, so passes sampling a shared image need not coordinate.
+* **Imports** (`Import`) bring in anything persistent: accumulators, IBL and sky maps, the back buffer, staging buffers, the TLAS. Every buffer and acceleration structure is an import. Importing one image twice returns the first texture, so passes sampling a shared image need not coordinate.
+* **History** (`History`) is a pair of imports that carry a texture from one frame to the next (see [History](#history)).
 * **Subresources.** An access covers the whole texture, or one mip (`texture.Mip(m)`) or one subresource (`texture.Subresource(m, layer)`), e.g. one cube face.
 * `ReadOnHost(buffer)` marks a buffer the host reads after the frame (screenshot readback).
+
+### History
+
+A temporal pass (TAA, temporal AO) reads what it wrote the frame before. `graph.History(key, desc, usages)` returns `{current, previous, valid}`: `current` is the texture the frame writes, imported as `<key>`, and `previous` is what `current` held in the previous frame, imported as `<key>Previous`. Behind them, two images per key swap roles every frame.
+
+```cpp
+const auto history = graph.History("TaaHistory", {.format = PixelFormat::RGBAFloat16, .size_class = RGSizeClass::Scene});
+graph.AddRasterPass("Taa", [this, history](RGBuilder &builder) {
+    builder.Sampled(history.previous, &Table::history, &Table::history_sampler, history_sampler_);
+    builder.ColorWrite(history.current, 0);
+    builder.FullyOverwrites();
+    // the shader ignores the history unless history.valid
+    return [this](RGRasterContext &context) { context.DrawMesh(pipeline_state_, draw_args_); };
+});
+```
+
+* **Validity.** `valid` is false when `previous` holds nothing usable: on the key's first use, when its desc, resolved size (a resize or `render_scale` change) or usages changed, when the previous frame did not use the key, and after `RGHistoryStore::Invalidate`. A consumer then resets instead of reading `previous`; binding it is still allowed.
+* **Writing.** A graph that takes a history writes its `current` in one of its passes, before any pass reads it, and no pass writes `previous`; `Compile` checks both. Like any import's, that writer is never culled.
+* **Usages.** The images have exactly the usages given: by default `ColorAttachment | Texture`, for a raster pass that writes `current` and samples `previous`. A compute pass that writes `current` with `StorageWrite` passes `UAV | Texture`. An access the usages lack fails like any import's, and changing the usages recreates the images. Asking only for what the consumer does keeps storage usage, which disables framebuffer compression on some mobile GPUs, off raster-written history.
+* **Ownership and invalidation.** The images live in an `RGHistoryStore` that the renderer owns and passes to its graphs, so a pipeline switch, which recreates the renderer, drops every history. The renderer invalidates the store on a camera cut (`CameraRenderProxy::IsCameraCut`): when a camera proxy renders its first frame, which covers scene loads and pipeline switches (both create a camera proxy), and when the active camera changes. A key no frame used for `RGHistoryStore::UnusedGraphsBeforeRelease` frames releases its images.
 
 ### Pass Kinds
 
@@ -176,7 +198,7 @@ Raster physical passes are timed per physical pass (named by their members joine
 
 ### Errors
 
-Declaration and recording mistakes log a message and abort in every build, Release included (where `ASSERT` compiles out): invalid handles, accesses a pass kind may not declare, conflicting attachments, transients read before written, imports missing usages, undeclared resources reached or bound, a pass leaving an image in another state, compiling or executing twice, two live graphs on one pool. Under test, `RGErrorsThrow` turns them into `RGError` exceptions; `render_graph_errors` makes one mistake per check.
+Declaration and recording mistakes log a message and abort in every build, Release included (where `ASSERT` compiles out): invalid handles, accesses a pass kind may not declare, conflicting attachments, transients read before written, imports missing usages, undeclared resources reached or bound, a pass leaving an image in another state, compiling or executing twice, two live graphs on one pool or history store, a history taken without a store, twice in one graph or left unwritten, its `current` read before written or its `previous` written. Under test, `RGErrorsThrow` turns them into `RGError` exceptions; `render_graph_errors` makes one mistake per check.
 
 ### Measuring Memory Traffic
 
@@ -185,7 +207,7 @@ Declaration and recording mistakes log a message and abort in every build, Relea
 
 ## Tests
 
-* `render_graph_compile` builds synthetic graphs and checks their plans (culling, aliasing, every break reason, pixel-local lowering, memoryless, barriers, load/store, bindings), executes them and reads the results back; `render_graph_errors` covers every error check.
+* `render_graph_compile` builds synthetic graphs and checks their plans (culling, aliasing, every break reason, pixel-local lowering, memoryless, barriers, load/store, bindings, history across frames), executes them and reads the results back; `render_graph_errors` covers every error check.
 * `render_graph_merge_parity` and `render_graph_merge_parity_deferred` switch merging, memoryless and pixel-local reads at runtime and require bit-identical screenshots.
 * The `_sync_validation` variants of these cases run them under synchronization validation ([Test.md](Test.md#validation-layer)).
 * `render_graph_pass_timing`, `render_graph_export`, `render_graph_export_profile` and `pipeline_switch_pool` cover timing, exports and pool reuse; `forward_render_static_sampled` and `deferred_render_static_sampled` screenshot the sampled fallback.
