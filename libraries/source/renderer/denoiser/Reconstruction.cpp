@@ -40,4 +40,16 @@ Vector2 ComputeJitter(uint32_t index, const Vector2UInt &input_size, const Vecto
     const uint32_t phase = index % phase_count + 1;
     return {Halton(phase, 2) - 0.5f, Halton(phase, 3) - 0.5f};
 }
+
+Mat4 JitterProjection(const Mat4 &projection, const Vector2 &jitter, const Vector2UInt &size)
+{
+    // moves the image by minus the jitter, so each pixel center sees what lay at center plus jitter: clip xy shift by w
+    // times the NDC offset, which the perspective divide turns into the NDC offset. NDC y grows downwards like image y
+    // on every backend (Metal flips its viewport)
+    const Vector2 ndc_offset = 2.f * jitter.cwiseQuotient(size.cast<Scalar>());
+    Mat4 jittered = projection;
+    jittered.row(0) -= ndc_offset.x() * projection.row(3);
+    jittered.row(1) -= ndc_offset.y() * projection.row(3);
+    return jittered;
+}
 } // namespace sparkle

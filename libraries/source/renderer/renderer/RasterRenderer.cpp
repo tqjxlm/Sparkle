@@ -1,6 +1,7 @@
 #include "renderer/renderer/RasterRenderer.h"
 
 #include "core/Profiler.h"
+#include "renderer/denoiser/Reconstruction.h"
 #include "renderer/graph/RenderGraph.h"
 #include "renderer/pass/DepthPass.h"
 #include "renderer/pass/LightingInputs.h"
@@ -16,6 +17,8 @@ namespace sparkle
 {
 namespace
 {
+constexpr const char *VelocityName = "Velocity";
+
 // a cube map the sky box shows and the sampler it samples the map with
 struct SkyBoxMap
 {
@@ -56,10 +59,30 @@ void RasterRenderer::InitRenderResources()
 
     InitPostChain(ToneMappingPass::ScreenFormat, PostChain::ScreenPass::ToneMapping);
 
+    InitVelocityPasses();
+}
+
+void RasterRenderer::InitVelocityPasses()
+{
     InitScenePasses();
 
-    sky_box_pass_ =
-        PipelinePass::Create<SkyBoxPass>(render_config_, rhi_, SceneColorDesc.format, SceneDepthDesc.format);
+    sky_box_pass_ = PipelinePass::Create<SkyBoxPass>(render_config_, rhi_, SceneColorDesc.format, SceneDepthDesc.format,
+                                                     GetVelocityFormat());
+}
+
+PixelFormat RasterRenderer::GetVelocityFormat() const
+{
+    return writes_velocity_ ? VelocityDesc.format : PixelFormat::Count;
+}
+
+RGTexture RasterRenderer::CreateVelocity(RenderGraph &graph) const
+{
+    return writes_velocity_ ? graph.CreateTexture(VelocityName, VelocityDesc) : RGTexture{};
+}
+
+Vector2 RasterRenderer::NextViewJitter()
+{
+    return NeedsTemporal() ? ComputeJitter(jitter_index_++, resolution_.scene, resolution_.output) : Vector2::Zero();
 }
 
 RGTexture RasterRenderer::BuildGraph(RenderGraph &graph)
@@ -88,7 +111,8 @@ RGTexture RasterRenderer::BuildGraph(RenderGraph &graph)
     const auto sky_map = GetSkyBoxMap(output_mode, ibl_, bound_sky_proxy_ ? bound_sky_proxy_->GetSkyMap() : nullptr);
     if (sky_map.image)
     {
-        sky_box_pass_->AddTo(graph, graph.Import("SkyMap", sky_map.image), sky_map.sampler, scene.color, scene.depth);
+        sky_box_pass_->AddTo(graph, graph.Import("SkyMap", sky_map.image), sky_map.sampler, scene.color, scene.depth,
+                             scene.velocity);
     }
 
     return scene.color;
@@ -99,6 +123,13 @@ void RasterRenderer::Update()
     PROFILE_SCOPE("RasterRenderer::Update");
 
     HandleSceneChanges();
+
+    if (const bool writes_velocity = NeedsTemporal() || render_config_.render_graph_view == VelocityName;
+        writes_velocity != writes_velocity_)
+    {
+        writes_velocity_ = writes_velocity;
+        InitVelocityPasses();
+    }
 
     auto *directional_light = scene_render_proxy_->GetDirectionalLight();
 

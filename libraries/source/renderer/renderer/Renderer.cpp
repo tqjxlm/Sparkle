@@ -86,6 +86,7 @@ void Renderer::Tick()
     }
 
     auto &camera = *scene_render_proxy_->GetCamera();
+    camera.SetJitter(NextViewJitter());
     scene_render_proxy_->Update(rhi_, camera, render_config_);
 
     Update();

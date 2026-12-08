@@ -83,6 +83,12 @@ public:
         pending_sample_count_ += sample_count;
     }
 
+    // moves the raster view's samples by `jitter` pixels, y down, from the next Update on
+    void SetJitter(const Vector2 &jitter)
+    {
+        jitter_ = jitter;
+    }
+
     [[nodiscard]] RHIResourceRef<RHIBuffer> GetViewBuffer() const
     {
         return view_buffer_;
@@ -140,13 +146,16 @@ public:
         return projection_matrix_;
     }
 
+    // the projection the raster passes draw with: GetProjectionMatrix with the jitter applied
+    [[nodiscard]] Mat4 GetJitteredProjectionMatrix() const;
+
     [[nodiscard]] Mat4 GetViewProjectionMatrix() const
     {
         return view_projection_matrix_;
     }
 
     // The view-projection matrix from the previous frame. Used for screen-space motion vectors
-    // (reprojection) by the denoiser. Equals the current matrix when the camera is static.
+    // (reprojection). Equals the current matrix when the camera is static and across a camera cut.
     [[nodiscard]] Mat4 GetPrevViewProjectionMatrix() const
     {
         return prev_view_projection_matrix_;
@@ -185,6 +194,7 @@ private:
     Mat4 projection_matrix_;
     Mat4 view_projection_matrix_;
     Mat4 prev_view_projection_matrix_;
+    Vector2 jitter_ = Vector2::Zero();
 
     float aspect_ratio_;
     // the scene resolution the projection and the accumulated pixels belong to
@@ -200,7 +210,6 @@ private:
     uint32_t pixels_dirty_ : 1 = 1;
     uint32_t attribute_dirty_ : 1 = 1;
     uint32_t need_cpu_frame_buffer_ : 1 = 0;
-    uint32_t vp_initialized_ : 1 = 0;
     uint32_t camera_cut_ : 1 = 1;
 };
 } // namespace sparkle

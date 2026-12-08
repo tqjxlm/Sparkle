@@ -14,8 +14,8 @@ ForwardRenderer::ForwardRenderer(const RenderConfig &render_config, RHIContext *
 
 void ForwardRenderer::InitScenePasses()
 {
-    scene_color_pass_ = PipelinePass::Create<ForwardMeshPass>(render_config_, rhi_, scene_render_proxy_,
-                                                              SceneColorDesc.format, SceneDepthDesc.format);
+    scene_color_pass_ = PipelinePass::Create<ForwardMeshPass>(
+        render_config_, rhi_, scene_render_proxy_, SceneColorDesc.format, SceneDepthDesc.format, GetVelocityFormat());
 }
 
 void ForwardRenderer::UpdateScenePasses()
@@ -27,8 +27,9 @@ RasterRenderer::SceneTextures ForwardRenderer::AddScenePasses(RenderGraph &graph
 {
     const auto scene_color = graph.CreateTexture("SceneColor", SceneColorDesc);
     const auto scene_depth = graph.CreateTexture("SceneDepth", SceneDepthDesc);
-    scene_color_pass_->AddTo(graph, lighting, scene_color, scene_depth);
-    return {.color = scene_color, .depth = scene_depth};
+    const auto velocity = CreateVelocity(graph);
+    scene_color_pass_->AddTo(graph, lighting, scene_color, scene_depth, velocity);
+    return {.color = scene_color, .depth = scene_depth, .velocity = velocity};
 }
 
 ForwardRenderer::~ForwardRenderer() = default;

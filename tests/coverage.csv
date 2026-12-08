@@ -69,6 +69,8 @@ forward_graph_shape_halfres,,x,,,,x
 deferred_graph_shape,,x,,,,x
 deferred_graph_view_shape,,x,,,,x
 deferred_graph_view_fallback,,x,,,,x
+forward_velocity_view,,x,,,,x
+deferred_velocity_view,,x,,,,x
 render_graph_export,,x,x,,,x
 render_graph_export_profile,,x,x,,,x
 pipeline_switch_pool,,x,x,x,,x

@@ -3,6 +3,7 @@
 #include "depth.h.slang"
 #include "directional_light.h.slang"
 #include "mesh.h.slang"
+#include "motion.h.slang"
 #include "pbr.h.slang"
 #include "shadow.h.slang"
 #include "sky_light.h.slang"
@@ -18,6 +19,7 @@
 {
     matrix ModelMatrix;
     matrix ModelMatrixInvTranspose;
+    matrix PrevModelMatrix;
 }
 
 [[vk::binding(0, 2)]] cbuffer ubo
@@ -151,4 +153,11 @@ float4 Shade(MeshPassVSInterpolant vs_in)
     return float4(result, 1.0f);
 }
 
-[shader("fragment")] SceneColorOutput shader_main(MeshPassVSInterpolant vs_in) { return {Shade(vs_in)}; }
+[shader("fragment")] SceneColorOutput shader_main(MeshPassVSInterpolant vs_in) {
+    SceneColorOutput output;
+    output.color = Shade(vs_in);
+#ifdef VELOCITY
+    output.velocity = ScreenMotion(vs_in.prev_clip, vs_in.cur_clip);
+#endif
+    return output;
+}

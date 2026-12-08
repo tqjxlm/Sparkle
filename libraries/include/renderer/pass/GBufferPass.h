@@ -25,8 +25,9 @@ public:
     };
 
     // draws into a packed GBuffer at ColorSlot::GBufferPacked, a depth copy at ColorSlot::DepthCopy and a depth
-    // attachment of `depth_format`
-    GBufferPass(RHIContext *ctx, SceneRenderProxy *scene_proxy, PixelFormat depth_format);
+    // attachment of `depth_format`, and the screen motion into one of `velocity_format` at ColorSlot::Velocity unless
+    // it is PixelFormat::Count
+    GBufferPass(RHIContext *ctx, SceneRenderProxy *scene_proxy, PixelFormat depth_format, PixelFormat velocity_format);
 
     void InitRenderResources(const RenderConfig &config) override;
 
@@ -34,9 +35,9 @@ public:
 
     void HandleUpdatedPrimitive(uint32_t primitive_id) override;
 
-    // adds a Raster pass drawing into a new GBufferPacked, a new DepthCopy and `scene_depth`, all cleared, the depths
-    // to the far plane, and returns the new textures
-    [[nodiscard]] Textures AddTo(RenderGraph &graph, RGTexture scene_depth) const;
+    // adds a Raster pass drawing into a new GBufferPacked, a new DepthCopy, `scene_depth` and `velocity`, valid when
+    // the pass writes Velocity, all cleared, the depths to the far plane, and returns the new textures
+    [[nodiscard]] Textures AddTo(RenderGraph &graph, RGTexture scene_depth, RGTexture velocity) const;
 
 private:
     static void SetupVertices(const RHIResourceRef<RHIPipelineState> &pso, MeshRenderProxy *mesh_proxy);

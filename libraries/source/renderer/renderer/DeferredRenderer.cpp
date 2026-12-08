@@ -18,7 +18,8 @@ DeferredRenderer::~DeferredRenderer() = default;
 
 void DeferredRenderer::InitScenePasses()
 {
-    gbuffer_pass_ = PipelinePass::Create<GBufferPass>(render_config_, rhi_, scene_render_proxy_, SceneDepthDesc.format);
+    gbuffer_pass_ = PipelinePass::Create<GBufferPass>(render_config_, rhi_, scene_render_proxy_, SceneDepthDesc.format,
+                                                      GetVelocityFormat());
 
     directional_lighting_pass_ =
         PipelinePass::Create<DirectionalLightingPass>(render_config_, rhi_, SceneColorDesc.format);
@@ -34,9 +35,10 @@ void DeferredRenderer::UpdateScenePasses()
 RasterRenderer::SceneTextures DeferredRenderer::AddScenePasses(RenderGraph &graph, const LightingInputs &lighting)
 {
     const auto scene_depth = graph.CreateTexture("SceneDepth", SceneDepthDesc);
-    const auto gbuffer = gbuffer_pass_->AddTo(graph, scene_depth);
+    const auto velocity = CreateVelocity(graph);
+    const auto gbuffer = gbuffer_pass_->AddTo(graph, scene_depth, velocity);
     const auto scene_color = graph.CreateTexture("SceneColor", SceneColorDesc);
     directional_lighting_pass_->AddTo(graph, lighting, gbuffer.packed, gbuffer.depth_copy, scene_color);
-    return {.color = scene_color, .depth = scene_depth};
+    return {.color = scene_color, .depth = scene_depth, .velocity = velocity};
 }
 } // namespace sparkle

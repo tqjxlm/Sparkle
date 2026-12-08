@@ -88,6 +88,12 @@ public:
 protected:
     virtual void Update() = 0;
 
+    // advances to the frame's sample offset of the raster view, in pixels with y down, before the scene proxies update
+    [[nodiscard]] virtual Vector2 NextViewJitter()
+    {
+        return Vector2::Zero();
+    }
+
     // reallocates the renderer's persistent resources for `resolution_`, which changed since the last frame
     virtual void OnResize()
     {

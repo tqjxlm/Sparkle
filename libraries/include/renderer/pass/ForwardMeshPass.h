@@ -12,8 +12,11 @@ struct RGTexture;
 class ForwardMeshPass : public MeshPass
 {
 public:
-    // draws into a color attachment of `color_format` at ColorSlot::SceneColor and a depth attachment of `depth_format`
-    ForwardMeshPass(RHIContext *ctx, SceneRenderProxy *scene_proxy, PixelFormat color_format, PixelFormat depth_format);
+    // draws into a color attachment of `color_format` at ColorSlot::SceneColor and a depth attachment of
+    // `depth_format`, and the screen motion into one of `velocity_format` at ColorSlot::Velocity unless it is
+    // PixelFormat::Count
+    ForwardMeshPass(RHIContext *ctx, SceneRenderProxy *scene_proxy, PixelFormat color_format, PixelFormat depth_format,
+                    PixelFormat velocity_format);
 
     void InitRenderResources(const RenderConfig &config) override;
 
@@ -23,8 +26,10 @@ public:
 
     void HandleUpdatedPrimitive(uint32_t primitive_id) override;
 
-    // adds a Raster pass shading the scene, lit by `lighting`, into `scene_color` and `scene_depth`, both cleared
-    void AddTo(RenderGraph &graph, const LightingInputs &lighting, RGTexture scene_color, RGTexture scene_depth) const;
+    // adds a Raster pass shading the scene, lit by `lighting`, into `scene_color` and `scene_depth`, and its motion
+    // into `velocity`, valid when the pass writes Velocity; all cleared
+    void AddTo(RenderGraph &graph, const LightingInputs &lighting, RGTexture scene_color, RGTexture scene_depth,
+               RGTexture velocity) const;
 
 private:
     static void SetupVertices(const RHIResourceRef<RHIPipelineState> &pso, MeshRenderProxy *mesh_proxy);

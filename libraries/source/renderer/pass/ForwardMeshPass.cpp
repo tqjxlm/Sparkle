@@ -72,18 +72,21 @@ public:
 };
 
 ForwardMeshPass::ForwardMeshPass(RHIContext *ctx, SceneRenderProxy *scene_proxy, PixelFormat color_format,
-                                 PixelFormat depth_format)
+                                 PixelFormat depth_format, PixelFormat velocity_format)
     : MeshPass(ctx, scene_proxy)
 {
     signature_.color_formats[ColorSlot::SceneColor] = color_format;
+    signature_.color_formats[ColorSlot::Velocity] = velocity_format;
     signature_.depth_format = depth_format;
 }
 
 void ForwardMeshPass::InitRenderResources(const RenderConfig &)
 {
-    vertex_shader_ = rhi_->CreateShader<StandardVertexShader>();
+    const auto variant = GetVelocityVariant(signature_.color_formats[ColorSlot::Velocity]);
 
-    pixel_shader_ = rhi_->CreateShader<ForwardPixelShader>();
+    vertex_shader_ = rhi_->CreateShader<StandardVertexShader>(variant);
+
+    pixel_shader_ = rhi_->CreateShader<ForwardPixelShader>(variant);
 
     uniform_buffer_ = rhi_->CreateBuffer({.size = sizeof(ForwardPixelShader::UniformBufferData),
                                           .usages = RHIBuffer::BufferUsage::UniformBuffer,
@@ -199,11 +202,17 @@ void ForwardMeshPass::HandleUpdatedPrimitive([[maybe_unused]] uint32_t primitive
 }
 
 void ForwardMeshPass::AddTo(RenderGraph &graph, const LightingInputs &lighting, RGTexture scene_color,
-                            RGTexture scene_depth) const
+                            RGTexture scene_depth, RGTexture velocity) const
 {
-    graph.AddRasterPass("BasePass", [this, lighting, scene_color, scene_depth](RGBuilder &builder) {
+    ASSERT_EQUAL(velocity.IsValid(), signature_.color_formats[ColorSlot::Velocity] != PixelFormat::Count);
+
+    graph.AddRasterPass("BasePass", [this, lighting, scene_color, scene_depth, velocity](RGBuilder &builder) {
         lighting.Sample<ForwardPixelShader::ResourceTable>(builder, rhi_);
         builder.ColorWrite(scene_color, ColorSlot::SceneColor, Vector4(0.f, 0.f, 0.f, 1.f));
+        if (velocity.IsValid())
+        {
+            builder.ColorWrite(velocity, ColorSlot::Velocity, Vector4::Zero());
+        }
         builder.DepthWrite(scene_depth, 1.f);
         return [this](RGRasterContext &context) { DrawPrimitives(context); };
     });

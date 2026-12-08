@@ -1,6 +1,7 @@
 #include "color_slot.h.slang"
 #include "gbuffer.h.slang"
 #include "mesh.h.slang"
+#include "motion.h.slang"
 #include "sampler.h.slang"
 #include "standard.h.slang"
 #include "surface.h.slang"
@@ -9,6 +10,7 @@
 {
     matrix ModelMatrix;
     matrix ModelMatrixInvTranspose;
+    matrix PrevModelMatrix;
 }
 
 [[vk::binding(0, 2)]] cbuffer material
@@ -66,6 +68,12 @@ SurfaceAttributes LoadSurface(MeshPassVSInterpolant vs_in)
 [shader("fragment")] GBufferOutput shader_main(MeshPassVSInterpolant vs_in) {
     SurfaceAttributes surface = LoadSurface(vs_in);
 
+    GBufferOutput output;
+    output.packed = EncodeSurfaceToGBuffer(surface);
     // the depth the depth attachment stores for the fragment
-    return {EncodeSurfaceToGBuffer(surface), vs_in.gl_Position.z};
+    output.depth_copy = vs_in.gl_Position.z;
+#ifdef VELOCITY
+    output.velocity = ScreenMotion(vs_in.prev_clip, vs_in.cur_clip);
+#endif
+    return output;
 }

@@ -53,6 +53,11 @@ endmacro()
 set(SHADER_VARIANTS
     screen/directional_lighting.ps.slang:PIXEL_LOCAL
     screen/tone_mapping.ps.slang:PIXEL_LOCAL
+    standard/mesh.vs.slang:VELOCITY
+    standard/forward.ps.slang:VELOCITY
+    standard/gbuffer_pass.ps.slang:VELOCITY
+    standard/sky_box.vs.slang:VELOCITY
+    standard/sky_box.ps.slang:VELOCITY
 )
 
 # the defines of the variants of the source at FILE_PATH_RELATIVE

@@ -4,6 +4,8 @@
 {
     matrix ViewMatrix;
     matrix ProjectionMatrix;
+    matrix UnjitteredViewProjectionMatrix;
+    matrix PrevViewProjectionMatrix;
 }
 
 struct VS_INPUT
@@ -20,6 +22,12 @@ struct VS_INPUT
     output.gl_Position = mul(mul(ProjectionMatrix, ViewMatrix), float4(scaled_pos, 1.0f));
 
     output.gl_Position.z = output.gl_Position.w;
+
+#ifdef VELOCITY
+    // the sky lies at infinity, so only camera rotation moves it
+    output.cur_clip = mul(UnjitteredViewProjectionMatrix, float4(scaled_pos, 0.0f));
+    output.prev_clip = mul(PrevViewProjectionMatrix, float4(scaled_pos, 0.0f));
+#endif
 
     return output;
 }

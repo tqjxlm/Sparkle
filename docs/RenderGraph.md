@@ -102,7 +102,7 @@ Rules every pass follows:
 * **Consumers own samplers.** Images carry no sampler; a `Sampled` access names the sampler binding and attributes the pass samples with. Samplers several passes share live on the owner of the resource (`SkyRenderProxy::SkyMapSampler`, `ImageBasedLighting::MapSampler`).
 * **Declare everything bound.** A pipeline keeps bindings from earlier passes and frames, so a pass must declare every graph resource bound in the pipelines it draws or dispatches; the graph checks it. `SampledOrPlaceholder` binds a placeholder outside the graph for an optional input (no directional light, an IBL map still cooking).
 * **Record only through the context.** `RHIContext::GetCommandContext()` is for code outside graph passes and asserts while a graph executes. A pass leaves each declared image in its declared state.
-* **Fixed color slots.** Each attachment role has one slot in every pass ([ColorSlot.h](../libraries/include/renderer/pass/ColorSlot.h)): Screen and BackBuffer 0, SceneColor 1, GBufferPacked 2, DepthCopy 3; others use 0. A pixel shader writes a role through the output structs of [color_slot.h.slang](../shaders/include/color_slot.h.slang).
+* **Fixed color slots.** Each attachment role has one slot in every pass ([ColorSlot.h](../libraries/include/renderer/pass/ColorSlot.h)): Screen and BackBuffer 0, SceneColor 1, GBufferPacked 2, DepthCopy 3, Velocity 4; others use 0. A pixel shader writes a role through the output structs of [color_slot.h.slang](../shaders/include/color_slot.h.slang).
 
 ### Reading Pixel-Locally
 
@@ -142,6 +142,8 @@ Every frame ends with the post chain (`PostChain`): the screen pass (`ToneMappin
 * **IBL cook:** while a map cooks on the GPU, `ImageBasedLighting::AddCookPasses` starts the Forward or Deferred graph with one cook step per map; `IblCookAccelerator` runs steps in graphs of their own. The GPU and CPU renderers never sample the IBL, so no map cooks under them; the first Forward or Deferred frame cooks it.
 
 Forward and Deferred share `RasterRenderer`, which adds the IBL cook, the shadow map, the lighting inputs and the sky box around each renderer's `AddScenePasses`. At `render_scale` < 1 tone mapping resamples, so the main physical pass ends before it (`TargetSizeMismatch`); without pixel-local reads it ends at every pixel-local read (`NoPixelLocalSupport`). Both render the same pixels.
+
+While a temporal pass or `render_graph_view Velocity` asks for it, the scene passes (`BasePass` or `GBuffer`, then `SkyBox`) also write the screen motion of each pixel into a `Velocity` transient (RG16Float, Scene size, [convention](Denoiser.md#motion-vectors-and-jitter)) through their `VELOCITY` shader variants; otherwise neither the texture nor the variants exist. A temporal pass also jitters the view. Each primitive's uniform buffer holds its previous model matrix next to the current one: a primitive that moved keeps both for one frame and uploads again in the frame after it stops, and a new primitive starts without motion. In Deferred, Velocity brings the main physical pass to 32 B of color per pixel once a later pass samples the scene (`GBuffer` + `Lighting` + `SkyBox`: GBufferPacked 16, DepthCopy 4, SceneColor 8, Velocity 4).
 
 The exact frame of each renderer is in its golden ([tests/render_graph/golden/](../tests/render_graph/golden/)); the [viewer](#viewer) shows any frame.
 
@@ -210,7 +212,7 @@ Declaration and recording mistakes log a message and abort in every build, Relea
 * `render_graph_compile` builds synthetic graphs and checks their plans (culling, aliasing, every break reason, pixel-local lowering, memoryless, barriers, load/store, bindings, history across frames), executes them and reads the results back; `render_graph_errors` covers every error check.
 * `render_graph_merge_parity` and `render_graph_merge_parity_deferred` switch merging, memoryless and pixel-local reads at runtime and require bit-identical screenshots.
 * The `_sync_validation` variants of these cases run them under synchronization validation ([Test.md](Test.md#validation-layer)).
-* `render_graph_pass_timing`, `render_graph_export`, `render_graph_export_profile` and `pipeline_switch_pool` cover timing, exports and pool reuse; `forward_render_static_sampled` and `deferred_render_static_sampled` screenshot the sampled fallback.
+* `render_graph_pass_timing`, `render_graph_export`, `render_graph_export_profile` and `pipeline_switch_pool` cover timing, exports and pool reuse; `forward_render_static_sampled` and `deferred_render_static_sampled` screenshot the sampled fallback; `forward_velocity_view` and `deferred_velocity_view` show Velocity, a smoke case for the velocity pipelines.
 * `forward_resize`, `deferred_resize`, `forward_render_scale_change`, `cpu_resize_64spp` and `gpu_resize_64spp` resize at runtime, compare against the static ground truth and require that the renderer is not recreated.
 * [tests/build_system/test_render_graph_viewer.py](../tests/build_system/test_render_graph_viewer.py) unit-tests the viewer and the golden projection.
 

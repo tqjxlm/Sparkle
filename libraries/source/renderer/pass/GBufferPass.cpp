@@ -48,18 +48,21 @@ public:
     END_SHADER_RESOURCE_TABLE
 };
 
-GBufferPass::GBufferPass(RHIContext *ctx, SceneRenderProxy *scene_proxy, PixelFormat depth_format)
+GBufferPass::GBufferPass(RHIContext *ctx, SceneRenderProxy *scene_proxy, PixelFormat depth_format,
+                         PixelFormat velocity_format)
     : MeshPass(ctx, scene_proxy)
 {
     signature_.color_formats[ColorSlot::GBufferPacked] = PackedDesc.format;
     signature_.color_formats[ColorSlot::DepthCopy] = DepthCopyDesc.format;
+    signature_.color_formats[ColorSlot::Velocity] = velocity_format;
     signature_.depth_format = depth_format;
 }
 
 void GBufferPass::InitRenderResources(const RenderConfig &)
 {
-    vertex_shader_ = rhi_->CreateShader<StandardVertexShader>();
-    pixel_shader_ = rhi_->CreateShader<GBufferPassPixelShader>();
+    const auto variant = GetVelocityVariant(signature_.color_formats[ColorSlot::Velocity]);
+    vertex_shader_ = rhi_->CreateShader<StandardVertexShader>(variant);
+    pixel_shader_ = rhi_->CreateShader<GBufferPassPixelShader>(variant);
 }
 
 void GBufferPass::SetupVertices(const RHIResourceRef<RHIPipelineState> &pso, MeshRenderProxy *mesh_proxy)
@@ -128,13 +131,19 @@ void GBufferPass::HandleUpdatedPrimitive([[maybe_unused]] uint32_t primitive_id)
 {
 }
 
-GBufferPass::Textures GBufferPass::AddTo(RenderGraph &graph, RGTexture scene_depth) const
+GBufferPass::Textures GBufferPass::AddTo(RenderGraph &graph, RGTexture scene_depth, RGTexture velocity) const
 {
+    ASSERT_EQUAL(velocity.IsValid(), signature_.color_formats[ColorSlot::Velocity] != PixelFormat::Count);
+
     const Textures gbuffer{.packed = graph.CreateTexture("GBufferPacked", PackedDesc),
                            .depth_copy = graph.CreateTexture("DepthCopy", DepthCopyDesc)};
-    graph.AddRasterPass("GBuffer", [this, gbuffer, scene_depth](RGBuilder &builder) {
+    graph.AddRasterPass("GBuffer", [this, gbuffer, scene_depth, velocity](RGBuilder &builder) {
         builder.ColorWrite(gbuffer.packed, ColorSlot::GBufferPacked, Vector4(0.f, 0.f, 0.f, 1.f));
         builder.ColorWrite(gbuffer.depth_copy, ColorSlot::DepthCopy, Vector4(1.f, 0.f, 0.f, 0.f));
+        if (velocity.IsValid())
+        {
+            builder.ColorWrite(velocity, ColorSlot::Velocity, Vector4::Zero());
+        }
         builder.DepthWrite(scene_depth, 1.f);
         return [this](RGRasterContext &context) { DrawPrimitives(context); };
     });

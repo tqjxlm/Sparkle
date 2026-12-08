@@ -14,6 +14,19 @@ A provider that denoises and upscales in one step (MetalFX) is integrated: it se
 * The denoiser passes the jitter through and leaves temporal stabilization to the upscaler, so NRD's output-side moving average is off. The upscaler is told the jitter scaled by one minus the [handoff](#display-handoff) weight, because its input mixes the jittered denoiser output into the unjittered accumulator by that weight.
 * The upscaler keeps running after the handoff, fed the accumulator: the converged frame is FSR's temporal output of the converged accumulator.
 
+## Motion Vectors and Jitter
+
+Every renderer that produces screen motion or jitters its samples follows one convention, so each provider converts it in one place:
+
+* **Motion** of a pixel is the uv its surface had in the previous frame minus its uv now (`prevUV - curUV`), with uv in [0, 1] and y down, from the unjittered view-projections of both frames; across a camera cut the previous view-projection is the current one, so camera motion is zero there. `ScreenMotion` in [motion.h.slang](../shaders/include/motion.h.slang) computes it for the gpu path tracer's guides and the raster pipelines' RG16Float `Velocity` ([Render Graph](RenderGraph.md#renderers)). The sky lies at infinity, so its motion comes from the view direction (w = 0) and only camera rotation moves it.
+* **Jitter** is the frame's sample offset from the pixel center in render pixels, y down: a pixel samples at its center plus the jitter, within [-0.5, 0.5] ([ComputeJitter](../libraries/include/renderer/denoiser/Reconstruction.h)). The raster pipelines jitter only while a temporal pass consumes the frames, through the projection (`JitterProjection`): the view's `view_projection_matrix`, `projection_matrix` and their inverses carry the jitter, so depth reconstruction matches the rasterized depth, while `unjittered_view_projection_matrix` and `prev_view_projection_matrix` serve motion ([View.h](../libraries/include/renderer/resource/View.h)). The shadow map's view is never jittered.
+
+| provider | motion scale                                   | jitter it takes                                      |
+| -------- | ---------------------------------------------- | ---------------------------------------------------- |
+| FSR      | `motionVectorScale` = render size in pixels    | `-jitter`: it places a sample at center minus jitter |
+| MetalFX  | `motionVectorScaleX/Y` = render size in pixels | `-jitter`: center minus sample                       |
+| NRD      | `motionVectorScale` = (1, 1, 0)                | `jitter`: `sampleUv = pixelUv + cameraJitter`        |
+
 ## Settings
 
 | cvar                | default | effect                                                                                                                                        |
@@ -114,5 +127,5 @@ No CI runner has hardware ray tracing ([CI.md](CI.md#hosted-runner-quirks)), so 
 * [tests/denoiser/run_denoiser_gates.py](../tests/denoiser/run_denoiser_gates.py) runs the gates in one command: converged flicker, fireflies, and motion noise on yaw and pitch. Every gate takes `--denoiser nrd|metalfx` (default `nrd`), `--framework` (default `macos`), and `--config Release|Debug` (default `Release`).
 * [tests/denoiser/denoiser_compare.py](../tests/denoiser/denoiser_compare.py) renders a side-by-side provider table (static noise, flicker and FLIP against a converged reference, motion noise, per-frame cost); `--render_scale` covers reconstruction.
 * The scripts require the `effective pipeline: Gpu` log marker, because a GPU without ray tracing falls back to forward and still exits 0. Motion gates require pairwise distinct captures, so a frozen or black sequence cannot pass.
-* `nrd_probe` checks that every ReBLUR pipeline compiles through `MetalNrdBackend`; `denoiser_handoff` checks the handoff schedule and `reconstruction_plan` the provider pairing and jitter sequence as pure logic, so they run on every triplet.
+* `nrd_probe` checks that every ReBLUR pipeline compiles through `MetalNrdBackend`; `denoiser_handoff` checks the handoff schedule and `reconstruction_plan` the provider pairing, the jitter sequence and the jittered projection as pure logic, so they run on every triplet.
 * `gpu_nrd_fsr_sync_validation` runs NRD followed by FSR under synchronization validation on the software Vulkan runner. It proves the split path encodes cleanly, not that its image is good: judge FSR's quality locally, e.g. `--denoiser nrd --upscaler fsr --render_scale 0.5`.

@@ -662,6 +662,18 @@
         }
     },
     {
+        "name": "forward_velocity_view",
+        "test_case": "screenshot",
+        "description": "The forward frame with render_graph_view Velocity, which the base pass and the sky box write through their VELOCITY shader variants and the screen shows in place of the frame. A smoke case for the velocity pipelines under the validation layer: no evaluator judges the image, whose motion is zero for the static camera.",
+        "app_args": ["--clear_screenshots", "true", "--pipeline", "forward", "--width", "320", "--height", "180", "--render_graph_view", "Velocity"]
+    },
+    {
+        "name": "deferred_velocity_view",
+        "test_case": "screenshot",
+        "description": "The deferred frame with render_graph_view Velocity, which the GBuffer pass and the sky box write through their VELOCITY shader variants and the screen shows in place of the frame. A smoke case for the velocity pipelines under the validation layer: no evaluator judges the image, whose motion is zero for the static camera.",
+        "app_args": ["--clear_screenshots", "true", "--pipeline", "deferred", "--width", "320", "--height", "180", "--render_graph_view", "Velocity"]
+    },
+    {
         "name": "render_graph_export",
         "test_case": "render_graph_export",
         "description": "render_graph_export writes the forward graph of a frame ready for a screenshot to screenshots/render_graph_export.json, without a profile.",
@@ -717,7 +729,7 @@
     {
         "name": "reconstruction_plan",
         "test_case": "reconstruction_plan",
-        "description": "How the denoiser and upscaler settings pair into the providers the gpu path tracer tries (an integrated provider such as MetalFX serves both stages), and the Halton jitter sequence a split upscaler reconstructs from."
+        "description": "How the denoiser and upscaler settings pair into the providers the gpu path tracer tries (an integrated provider such as MetalFX serves both stages), the Halton jitter sequence a split upscaler reconstructs from, and the jittered projection of the raster view, which moves every projected point by the jitter in pixels with y down."
     },
     {
         "name": "denoiser_runtime_toggle",

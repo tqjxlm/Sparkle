@@ -3,6 +3,7 @@
 #include "cubemap.h.slang"
 #include "debug.h.slang"
 #include "directional_light.h.slang"
+#include "motion.h.slang"
 #include "pbr.h.slang"
 #include "random.h.slang"
 #include "sky_light.h.slang"
@@ -405,9 +406,7 @@ float2 EnvBRDFApprox(float NoV, float roughness)
 // the same projection of the same point, so a static camera yields exactly zero motion.
 float2 ScreenMotion(float4 location)
 {
-    float4 prev_clip = mul(prevViewProjection, location);
-    float4 cur_clip = mul(viewProjection, location);
-    return (prev_clip.xy / prev_clip.w - cur_clip.xy / cur_clip.w) * 0.5f;
+    return ScreenMotion(mul(prevViewProjection, location), mul(viewProjection, location));
 }
 
 // Trace a single noise-free primary ray (pixel center plus the frame's jitter) and emit the
