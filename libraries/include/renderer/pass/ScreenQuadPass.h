@@ -75,6 +75,19 @@ protected:
         .filtering_method_mipmap = RHISampler::FilteringMethod::Nearest,
         .enable_anisotropy = false};
 
+    static constexpr RHISampler::SamplerAttribute BilinearSampler{
+        .address_mode = RHISampler::SamplerAddressMode::ClampToEdge,
+        .filtering_method_min = RHISampler::FilteringMethod::Linear,
+        .filtering_method_mag = RHISampler::FilteringMethod::Linear,
+        .filtering_method_mipmap = RHISampler::FilteringMethod::Nearest,
+        .enable_anisotropy = false};
+
+    // the pixel shader also writes `format` at `slot`; call before InitRenderResources
+    void AddOutput(uint8_t slot, PixelFormat format)
+    {
+        signature_.color_formats[slot] = format;
+    }
+
     // sets the pixel shader of pipeline_state_, before it compiles
     virtual void SetupPixelShader();
 

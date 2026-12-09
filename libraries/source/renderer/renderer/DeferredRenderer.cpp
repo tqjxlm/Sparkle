@@ -39,6 +39,6 @@ RasterRenderer::SceneTextures DeferredRenderer::AddScenePasses(RenderGraph &grap
     const auto gbuffer = gbuffer_pass_->AddTo(graph, scene_depth, velocity);
     const auto scene_color = graph.CreateTexture("SceneColor", SceneColorDesc);
     directional_lighting_pass_->AddTo(graph, lighting, gbuffer.packed, gbuffer.depth_copy, scene_color);
-    return {.color = scene_color, .depth = scene_depth, .velocity = velocity};
+    return {.color = scene_color, .depth = scene_depth, .depth_copy = gbuffer.depth_copy, .velocity = velocity};
 }
 } // namespace sparkle

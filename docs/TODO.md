@@ -21,6 +21,7 @@
 * [ ] ray traced shadow
 * [ ] ray traced AO
 * [ ] ray traced reflection
+* [ ] mip LOD bias under `raster_aa`, so jittered textures resolve to output detail: `RHISampler::SamplerAttribute` has no LOD bias and Metal samplers take none, so the material shaders would bias their samples, by log2(render / output) - 1 under an upscaler and slightly below 0 under TAA
 
 ## Render Graph
 

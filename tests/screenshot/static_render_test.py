@@ -10,10 +10,12 @@ PROJECT_ROOT = os.path.dirname(os.path.dirname(SCRIPT_DIR))
 sys.path.insert(0, os.path.join(PROJECT_ROOT, "tests", "rendering"))
 from render_test_support import (  # noqa: E402
     SUPPORTED_FRAMEWORKS,
+    check_raster_aa,
     compare_images,
     find_screenshot,
     get_captures_dir,
     install_dependencies,
+    read_latest_log,
 )
 from static_render_reference import (  # noqa: E402
     DEFAULT_SCENE,
@@ -33,11 +35,18 @@ def main():
     parser.add_argument("--flip_threshold", type=float, default=FLIP_THRESHOLD,
                         help="Override the default FLIP threshold "
                              "(e.g. sub-resolution renders tolerate upsampling softness)")
+    parser.add_argument("--raster_aa",
+                        help="the anti-aliasing the app log must name last, as it names it, e.g. Taa")
     args = parser.parse_args()
 
     install_dependencies()
 
     try:
+        if args.raster_aa:
+            failure = check_raster_aa(read_latest_log(args.framework)[1], [args.raster_aa])
+            if failure:
+                print(f"FAIL: {failure}", flush=True)
+                return 1
         screenshot = find_screenshot(args.framework)
         shutil.copy(screenshot, os.path.join(
             get_captures_dir(args.framework), f"{args.case}_capture.png"))

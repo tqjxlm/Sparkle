@@ -44,6 +44,20 @@ struct RenderConfig : public ConfigCollection
         Albedo = 9,
         Emissive = 10,
         Depth = 11,
+        Reprojection = 12, // raster only: the difference between each pixel and the previous frame reprojected to it
+    };
+
+    // the temporal anti-aliasing of the raster pipelines
+    enum class RasterAa : uint8_t
+    {
+        Off,
+        // the built-in TAA at scene resolution
+        Taa,
+        Fsr,
+        // the MetalFX temporal scaler
+        MetalFx,
+        // MetalFX where available, else FSR on a desktop GPU, else TAA
+        Auto,
     };
 
     [[nodiscard]] bool IsCPURenderMode() const
@@ -89,6 +103,7 @@ struct RenderConfig : public ConfigCollection
     // the render graph texture shown in place of the frame, empty for the frame
     std::string render_graph_view;
     DebugMode debug_mode;
+    RasterAa raster_aa;
     uint32_t sample_per_pixel;
     uint32_t max_sample_per_pixel;
     // Added to the per-frame RNG seed. 0 = deterministic (default; functional tests rely on it). A test

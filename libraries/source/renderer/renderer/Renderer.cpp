@@ -93,10 +93,10 @@ void Renderer::Tick()
 
     post_chain_->UpdateFrameData(scene_render_proxy_);
 
-    if (camera.IsCameraCut())
+    if (camera.IsHistoryInvalid())
     {
         graph_history_.Invalidate();
-        camera.ClearCameraCut();
+        camera.ClearHistoryInvalid();
     }
 
     scene_render_proxy_->EndUpdate(rhi_);

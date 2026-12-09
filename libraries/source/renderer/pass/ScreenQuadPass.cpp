@@ -29,13 +29,6 @@ const std::array<ScreenQuadPass::ScreenVertex, 4> ScreenQuadPass::Vertices{{
 
 const std::array<uint32_t, 6> ScreenQuadPass::Indices{0, 2, 1, 0, 3, 2};
 
-static constexpr RHISampler::SamplerAttribute BilinearSampler{
-    .address_mode = RHISampler::SamplerAddressMode::ClampToEdge,
-    .filtering_method_min = RHISampler::FilteringMethod::Linear,
-    .filtering_method_mag = RHISampler::FilteringMethod::Linear,
-    .filtering_method_mipmap = RHISampler::FilteringMethod::Nearest,
-    .enable_anisotropy = false};
-
 ScreenQuadPass::ScreenQuadPass(RHIContext *ctx, std::string name, PixelFormat output_format, InputFilter input_filter,
                                bool to_back_buffer)
     : ScreenQuadPass(ctx, std::move(name), output_format, ColorSlot::Screen, input_filter, to_back_buffer)

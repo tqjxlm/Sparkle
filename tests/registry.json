@@ -72,6 +72,18 @@
         }
     },
     {
+        "name": "forward_taa_resize",
+        "test_case": "resize",
+        "description": "forward_resize with raster_aa taa: the TAA history at 320x180 scene resolution is invalidated by the resize to 1280x720 at render_scale 1 and restarts, and the frame once 32 frames of history converged matches the full-resolution ground truth within the allowance of a temporal anti-aliasing. Any validation error, stale history read at the old size, or a run without TAA fails the case.",
+        "app_args": ["--clear_screenshots", "true", "--pipeline", "forward", "--width", "640", "--height", "360", "--render_scale", "0.5", "--raster_aa", "taa"],
+        "scene_args": ["--scene", "{scene}"],
+        "evaluator": {
+            "script": "tests/screenshot/static_render_test.py",
+            "args": ["--framework", "{framework}", "--case", "{name}", "--pipeline", "forward", "--flip_threshold", "0.06", "--raster_aa", "Taa"],
+            "scene_args": ["--scene", "{scene_stem}"]
+        }
+    },
+    {
         "name": "gpu_resize_64spp",
         "test_case": "resize",
         "description": "The gpu path-tracing pipeline with the automatic denoiser resized at runtime from 640x360 at render_scale 0.5 to 1280x720 at render_scale 1, without recreating the renderer: the accumulator, the denoiser inputs and the denoiser resize in place, and the frame after 64 samples per pixel FLIP-matches the converged ground truth within the 64 spp noise allowance.",
@@ -243,6 +255,28 @@
         "description": "One cpu path-traced sample under the Vulkan validation layer with synchronization validation, covering the cpu render graph's upload, screenshot readback and present; any validation error or warning, or a missing layer, fails the case.",
         "app_args": ["--pipeline", "cpu", "--max_spp", "1", "--width", "320", "--height", "180", "--validation", "true", "--validate_sync", "true"],
         "scene_args": ["--scene", "{scene}"]
+    },
+    {
+        "name": "forward_taa_sync_validation",
+        "test_case": "screenshot",
+        "description": "The forward frame with raster_aa taa under the Vulkan validation layer with synchronization validation: the jittered base pass writes Velocity and DepthCopy, and the Taa pass reads them with the previous TaaHistory every frame up to the screenshot. Any validation error or warning, a missing layer, or a run without TAA fails the case.",
+        "app_args": ["--pipeline", "forward", "--width", "640", "--height", "360", "--raster_aa", "taa", "--validation", "true", "--validate_sync", "true"],
+        "scene_args": ["--scene", "{scene}"],
+        "evaluator": {
+            "script": "tests/rendering/effective_pipeline_test.py",
+            "args": ["--framework", "{framework}", "--pipeline", "Forward", "--present", "raster_aa: effective Taa"]
+        }
+    },
+    {
+        "name": "deferred_fsr_sync_validation",
+        "test_case": "screenshot",
+        "description": "The deferred frame with raster_aa fsr at render_scale 0.5 under the Vulkan validation layer with synchronization validation: FSR upscales the jittered scene color with DepthCopy and Velocity every frame up to the screenshot, and tone mapping reads its output. Any validation error or warning, an FSR that never became ready or later fell back to TAA, or a failed FSR dispatch fails the case.",
+        "app_args": ["--pipeline", "deferred", "--width", "640", "--height", "360", "--render_scale", "0.5", "--raster_aa", "fsr", "--validation", "true", "--validate_sync", "true"],
+        "scene_args": ["--scene", "{scene}"],
+        "evaluator": {
+            "script": "tests/rendering/effective_pipeline_test.py",
+            "args": ["--framework", "{framework}", "--pipeline", "Deferred", "--present", "raster_aa: effective Fsr", "--absent", "raster_aa: Fsr unavailable, using Taa", "--absent", "FSR: dispatch failed"]
+        }
     },
     {
         "name": "sync_validation_hazard",
@@ -535,7 +569,7 @@
     {
         "name": "render_graph_compile",
         "test_case": "render_graph_compile",
-        "description": "Synthetic render graphs: culling, transient image reuse within and across frames, physical passes with every break reason, barriers seeded from tracked state, load/store inference, write masks of merged passes, mip runs, acceleration structure builds, the dump, draws binding their declared textures or a placeholder and native recording, then executed and read back."
+        "description": "Synthetic render graphs: culling, transient image reuse within and across frames, history textures carried from one graph into the next and their invalidation, physical passes with every break reason, barriers seeded from tracked state, load/store inference, write masks of merged passes, mip runs, acceleration structure builds, the dump, draws binding their declared textures or a placeholder and native recording, then executed and read back."
     },
     {
         "name": "render_graph_sync_validation",
@@ -546,7 +580,7 @@
     {
         "name": "render_graph_errors",
         "test_case": "render_graph_errors",
-        "description": "One mistake per render graph error, with errors thrown instead of aborting: declarations, imports, compile-time checks, and recording checks including bindings no pipeline has and graph resources a pipeline holds that the pass did not declare. Each must fail with its expected message."
+        "description": "One mistake per render graph error, with errors thrown instead of aborting: declarations, imports, histories (taken without a store, twice, left unwritten, their current read before written or their previous written), compile-time checks, and recording checks including bindings no pipeline has and graph resources a pipeline holds that the pass did not declare. Each must fail with its expected message."
     },
     {
         "name": "render_graph_pass_timing",
@@ -662,16 +696,148 @@
         }
     },
     {
+        "name": "forward_taa_graph_shape",
+        "test_case": "render_graph_dump",
+        "description": "The forward pipeline's render graph with raster_aa taa once its history converged: the base pass also writes Velocity and DepthCopy, which leave tile memory with SceneColor for the Taa pass, and tone mapping reads the TaaHistory the Taa pass writes pixel-locally; compared against its golden graph shape.",
+        "app_args": ["--clear_screenshots", "true", "--pipeline", "forward", "--width", "320", "--height", "180", "--raster_aa", "taa"],
+        "evaluator": {
+            "script": "tests/render_graph/graph_shape_test.py",
+            "args": ["--framework", "{framework}", "--golden", "forward_taa", "--page", "forward_taa_graph_shape"]
+        }
+    },
+    {
+        "name": "deferred_taa_graph_shape",
+        "test_case": "render_graph_dump",
+        "description": "The deferred pipeline's render graph with raster_aa taa once its history converged: GBuffer also writes Velocity, which leaves tile memory with DepthCopy and SceneColor for the Taa pass, and tone mapping reads the TaaHistory the Taa pass writes pixel-locally; compared against its golden graph shape.",
+        "app_args": ["--clear_screenshots", "true", "--pipeline", "deferred", "--width", "320", "--height", "180", "--raster_aa", "taa"],
+        "evaluator": {
+            "script": "tests/render_graph/graph_shape_test.py",
+            "args": ["--framework", "{framework}", "--golden", "deferred_taa", "--page", "deferred_taa_graph_shape"]
+        }
+    },
+    {
         "name": "forward_velocity_view",
         "test_case": "screenshot",
-        "description": "The forward frame with render_graph_view Velocity, which the base pass and the sky box write through their VELOCITY shader variants and the screen shows in place of the frame. A smoke case for the velocity pipelines under the validation layer: no evaluator judges the image, whose motion is zero for the static camera.",
+        "description": "The forward frame with render_graph_view Velocity, which the base pass and the sky box write through their VELOCITY shader variants and the screen shows in place of the frame. A smoke case for the velocity pipelines without a temporal anti-aliasing, under the validation layer where the column has one: no evaluator judges the image, whose motion is zero for the static camera; forward_taa_static_velocity judges it under the jitter.",
         "app_args": ["--clear_screenshots", "true", "--pipeline", "forward", "--width", "320", "--height", "180", "--render_graph_view", "Velocity"]
     },
     {
         "name": "deferred_velocity_view",
         "test_case": "screenshot",
-        "description": "The deferred frame with render_graph_view Velocity, which the GBuffer pass and the sky box write through their VELOCITY shader variants and the screen shows in place of the frame. A smoke case for the velocity pipelines under the validation layer: no evaluator judges the image, whose motion is zero for the static camera.",
+        "description": "The deferred frame with render_graph_view Velocity, which the GBuffer pass and the sky box write through their VELOCITY shader variants and the screen shows in place of the frame. A smoke case for the velocity pipelines without a temporal anti-aliasing, under the validation layer where the column has one: no evaluator judges the image, whose motion is zero for the static camera; deferred_taa_static_velocity judges it under the jitter.",
         "app_args": ["--clear_screenshots", "true", "--pipeline", "deferred", "--width", "320", "--height", "180", "--render_graph_view", "Velocity"]
+    },
+    {
+        "name": "forward_taa_static_velocity",
+        "test_case": "multi_frame_screenshot",
+        "description": "The static forward scene at 320x180 with raster_aa taa and render_graph_view Velocity: five frames on distinct jitter phases, once the TAA history converged. The base pass and the sky box draw jittered, yet every motion vector must stay zero, so a jitter that leaks into Velocity, of either sign, fails the case.",
+        "app_args": ["--clear_screenshots", "true", "--pipeline", "forward", "--width", "320", "--height", "180", "--raster_aa", "taa", "--render_graph_view", "Velocity"],
+        "evaluator": {
+            "script": "tests/rendering/static_velocity_test.py",
+            "args": ["--framework", "{framework}", "--case", "{name}"]
+        }
+    },
+    {
+        "name": "forward_motion_reprojection",
+        "test_case": "motion_reprojection",
+        "description": "Screenshots debug_mode Reprojection on the forward pipeline twice: while the camera orbits over the static scene, then while the camera rests and a sphere jumps every frame between two positions farther apart than it is wide. Reprojected through the motion vectors, the previous frame must match the current one away from disocclusions over the whole orbiting frame and inside the box of the sphere's current position, where only the motion of the sphere finds it in the previous frame; zero motion vectors, which the same view shows in another channel, must fail both.",
+        "app_args": ["--clear_screenshots", "true", "--pipeline", "forward"],
+        "scene_args": ["--scene", "{scene}"],
+        "evaluator": {
+            "script": "tests/rendering/motion_reprojection_test.py",
+            "args": ["--framework", "{framework}", "--case", "{name}"]
+        }
+    },
+    {
+        "name": "deferred_taa_static_velocity",
+        "test_case": "multi_frame_screenshot",
+        "description": "The static deferred scene at 320x180 with raster_aa taa and render_graph_view Velocity: five frames on distinct jitter phases, once the TAA history converged. The GBuffer pass and the sky box draw jittered, yet every motion vector must stay zero, so a jitter that leaks into Velocity, of either sign, fails the case.",
+        "app_args": ["--clear_screenshots", "true", "--pipeline", "deferred", "--width", "320", "--height", "180", "--raster_aa", "taa", "--render_graph_view", "Velocity"],
+        "evaluator": {
+            "script": "tests/rendering/static_velocity_test.py",
+            "args": ["--framework", "{framework}", "--case", "{name}"]
+        }
+    },
+    {
+        "name": "deferred_motion_reprojection",
+        "test_case": "motion_reprojection",
+        "description": "Screenshots debug_mode Reprojection on the deferred pipeline twice: while the camera orbits over the static scene, then while the camera rests and a sphere jumps every frame between two positions farther apart than it is wide. Reprojected through the motion vectors, the previous frame must match the current one away from disocclusions over the whole orbiting frame and inside the box of the sphere's current position, where only the motion of the sphere finds it in the previous frame; zero motion vectors, which the same view shows in another channel, must fail both.",
+        "app_args": ["--clear_screenshots", "true", "--pipeline", "deferred"],
+        "scene_args": ["--scene", "{scene}"],
+        "evaluator": {
+            "script": "tests/rendering/motion_reprojection_test.py",
+            "args": ["--framework", "{framework}", "--case", "{name}"]
+        }
+    },
+    {
+        "name": "forward_taa_multi_frame",
+        "test_case": "multi_frame_screenshot",
+        "description": "Five frames on distinct jitter phases of the static forward scene with raster_aa taa once its history converged: they must stay steady under the jitter, and the last one close to the published forward ground truth yet softer at its sharp steps, which the ground truth renders aliased.",
+        "app_args": ["--clear_screenshots", "true", "--pipeline", "forward", "--raster_aa", "taa"],
+        "scene_args": ["--scene", "{scene}"],
+        "evaluator": {
+            "script": "tests/screenshot/temporal_stability_test.py",
+            "args": ["--framework", "{framework}", "--case", "{name}", "--pipeline", "forward", "--raster_aa", "Taa"],
+            "scene_args": ["--scene", "{scene_stem}"]
+        }
+    },
+    {
+        "name": "deferred_taa_multi_frame",
+        "test_case": "multi_frame_screenshot",
+        "description": "Five frames on distinct jitter phases of the static deferred scene with raster_aa taa once its history converged: they must stay steady under the jitter, and the last one close to the published deferred ground truth yet softer at its sharp steps, which the ground truth renders aliased.",
+        "app_args": ["--clear_screenshots", "true", "--pipeline", "deferred", "--raster_aa", "taa"],
+        "scene_args": ["--scene", "{scene}"],
+        "evaluator": {
+            "script": "tests/screenshot/temporal_stability_test.py",
+            "args": ["--framework", "{framework}", "--case", "{name}", "--pipeline", "deferred", "--raster_aa", "Taa"],
+            "scene_args": ["--scene", "{scene_stem}"]
+        }
+    },
+    {
+        "name": "deferred_fsr_multi_frame",
+        "test_case": "multi_frame_screenshot",
+        "description": "Five frames on distinct jitter phases of the static deferred scene with raster_aa fsr at render_scale 0.5 once FSR converged: they must stay steady under the jitter, and the last one, upscaled to the output, close to the published deferred ground truth yet softer at its sharp steps, which the ground truth renders aliased.",
+        "app_args": ["--clear_screenshots", "true", "--pipeline", "deferred", "--raster_aa", "fsr", "--render_scale", "0.5"],
+        "scene_args": ["--scene", "{scene}"],
+        "evaluator": {
+            "script": "tests/screenshot/temporal_stability_test.py",
+            "args": ["--framework", "{framework}", "--case", "{name}", "--pipeline", "deferred", "--raster_aa", "Fsr"],
+            "scene_args": ["--scene", "{scene_stem}"]
+        }
+    },
+    {
+        "name": "forward_metalfx_multi_frame",
+        "test_case": "multi_frame_screenshot",
+        "description": "Five frames of the static forward scene with raster_aa metalfx: the MetalFX temporal scaler, or the logged fallback to TAA on a device that cannot run it (the paravirtual GPU of hosted runners). Either way five frames on distinct jitter phases must stay steady under the jitter, and the last one close to the published forward ground truth yet softer at its sharp steps.",
+        "app_args": ["--clear_screenshots", "true", "--pipeline", "forward", "--raster_aa", "metalfx"],
+        "scene_args": ["--scene", "{scene}"],
+        "evaluator": {
+            "script": "tests/screenshot/temporal_stability_test.py",
+            "args": ["--framework", "{framework}", "--case", "{name}", "--pipeline", "forward", "--raster_aa", "MetalFx", "--allow_fallback"],
+            "scene_args": ["--scene", "{scene_stem}"]
+        }
+    },
+    {
+        "name": "forward_raster_aa_auto",
+        "test_case": "screenshot",
+        "description": "The forward frame at 320x180 with raster_aa auto on a software rasterizer: neither MetalFX (Apple only) nor FSR (a physical GPU only) suits it, so the effective mode must be Taa, without trying FSR first.",
+        "app_args": ["--clear_screenshots", "true", "--pipeline", "forward", "--width", "320", "--height", "180", "--raster_aa", "auto"],
+        "evaluator": {
+            "script": "tests/rendering/effective_pipeline_test.py",
+            "args": ["--framework", "{framework}", "--pipeline", "Forward", "--present", "raster_aa: effective Taa", "--absent", "raster_aa: effective Fsr", "--absent", "raster_aa: effective MetalFx"]
+        }
+    },
+    {
+        "name": "forward_auto_multi_frame",
+        "test_case": "multi_frame_screenshot",
+        "description": "forward_taa_multi_frame with raster_aa auto on Metal: MetalFX where the device runs it, else FSR, which serves every RHI on a physical GPU, else TAA. Whichever runs, five frames on distinct jitter phases must stay steady, and the last one close to the published forward ground truth yet softer at its sharp steps.",
+        "app_args": ["--clear_screenshots", "true", "--pipeline", "forward", "--raster_aa", "auto"],
+        "scene_args": ["--scene", "{scene}"],
+        "evaluator": {
+            "script": "tests/screenshot/temporal_stability_test.py",
+            "args": ["--framework", "{framework}", "--case", "{name}", "--pipeline", "forward", "--raster_aa", "MetalFx", "--raster_aa", "Fsr", "--raster_aa", "Taa"],
+            "scene_args": ["--scene", "{scene_stem}"]
+        }
     },
     {
         "name": "render_graph_export",

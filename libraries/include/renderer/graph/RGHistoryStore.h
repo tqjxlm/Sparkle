@@ -25,7 +25,7 @@ public:
     {
     }
 
-    // no key holds history in the next graph: the view starts anew (a camera cut)
+    // no key holds history in the next graph: the view starts anew (CameraRenderProxy::IsHistoryInvalid)
     void Invalidate()
     {
         invalidated_graph_ = graph_;

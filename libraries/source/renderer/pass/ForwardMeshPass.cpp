@@ -4,6 +4,7 @@
 #include "renderer/RenderConfig.h"
 #include "renderer/graph/RenderGraph.h"
 #include "renderer/pass/ColorSlot.h"
+#include "renderer/pass/GBufferPass.h"
 #include "renderer/pass/LightingInputs.h"
 #include "renderer/proxy/CameraRenderProxy.h"
 #include "renderer/proxy/DirectionalLightRenderProxy.h"
@@ -77,6 +78,10 @@ ForwardMeshPass::ForwardMeshPass(RHIContext *ctx, SceneRenderProxy *scene_proxy,
 {
     signature_.color_formats[ColorSlot::SceneColor] = color_format;
     signature_.color_formats[ColorSlot::Velocity] = velocity_format;
+    if (velocity_format != PixelFormat::Count)
+    {
+        signature_.color_formats[ColorSlot::DepthCopy] = GBufferPass::DepthCopyDesc.format;
+    }
     signature_.depth_format = depth_format;
 }
 
@@ -201,20 +206,25 @@ void ForwardMeshPass::HandleUpdatedPrimitive([[maybe_unused]] uint32_t primitive
 {
 }
 
-void ForwardMeshPass::AddTo(RenderGraph &graph, const LightingInputs &lighting, RGTexture scene_color,
-                            RGTexture scene_depth, RGTexture velocity) const
+RGTexture ForwardMeshPass::AddTo(RenderGraph &graph, const LightingInputs &lighting, RGTexture scene_color,
+                                 RGTexture scene_depth, RGTexture velocity) const
 {
     ASSERT_EQUAL(velocity.IsValid(), signature_.color_formats[ColorSlot::Velocity] != PixelFormat::Count);
 
-    graph.AddRasterPass("BasePass", [this, lighting, scene_color, scene_depth, velocity](RGBuilder &builder) {
-        lighting.Sample<ForwardPixelShader::ResourceTable>(builder, rhi_);
-        builder.ColorWrite(scene_color, ColorSlot::SceneColor, Vector4(0.f, 0.f, 0.f, 1.f));
-        if (velocity.IsValid())
-        {
-            builder.ColorWrite(velocity, ColorSlot::Velocity, Vector4::Zero());
-        }
-        builder.DepthWrite(scene_depth, 1.f);
-        return [this](RGRasterContext &context) { DrawPrimitives(context); };
-    });
+    const auto depth_copy =
+        velocity.IsValid() ? graph.CreateTexture("DepthCopy", GBufferPass::DepthCopyDesc) : RGTexture{};
+    graph.AddRasterPass("BasePass",
+                        [this, lighting, scene_color, scene_depth, velocity, depth_copy](RGBuilder &builder) {
+                            lighting.Sample<ForwardPixelShader::ResourceTable>(builder, rhi_);
+                            builder.ColorWrite(scene_color, ColorSlot::SceneColor, Vector4(0.f, 0.f, 0.f, 1.f));
+                            if (velocity.IsValid())
+                            {
+                                builder.ColorWrite(depth_copy, ColorSlot::DepthCopy, Vector4(1.f, 0.f, 0.f, 0.f));
+                                builder.ColorWrite(velocity, ColorSlot::Velocity, Vector4::Zero());
+                            }
+                            builder.DepthWrite(scene_depth, 1.f);
+                            return [this](RGRasterContext &context) { DrawPrimitives(context); };
+                        });
+    return depth_copy;
 }
 } // namespace sparkle

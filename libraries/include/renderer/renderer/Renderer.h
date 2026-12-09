@@ -126,7 +126,7 @@ private:
     // times the raster passes of the renderer's graphs across frames
     RGPassTimers graph_pass_timers_;
 
-    // the history of the renderer's graphs, invalidated on a camera cut
+    // the history of the renderer's graphs, invalidated while CameraRenderProxy::IsHistoryInvalid
     RGHistoryStore graph_history_;
 };
 } // namespace sparkle

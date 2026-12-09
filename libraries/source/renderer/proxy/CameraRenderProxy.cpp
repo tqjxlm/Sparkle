@@ -49,7 +49,14 @@ void CameraRenderProxy::Update(RHIContext *rhi, const CameraRenderProxy &camera,
     if (config.debug_mode != last_debug_rendering_mode)
     {
         pixels_dirty_ = true;
+        history_invalid_ = true;
         last_debug_rendering_mode = config.debug_mode;
+    }
+
+    if (config.output_image != output_image_)
+    {
+        history_invalid_ = true;
+        output_image_ = config.output_image;
     }
 
     // A cut, the first frame included, has no previous view, so seed it with the current one (zero motion).
@@ -116,6 +123,7 @@ void CameraRenderProxy::InitRenderResources(RHIContext *rhi, const RenderConfig 
     RenderProxy::InitRenderResources(rhi, config);
 
     need_cpu_frame_buffer_ = config.IsCPURenderMode();
+    output_image_ = config.output_image;
 
     view_buffer_ = rhi->CreateBuffer({.size = sizeof(ViewUBO),
                                       .usages = RHIBuffer::BufferUsage::UniformBuffer,

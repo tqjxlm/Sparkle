@@ -119,6 +119,13 @@ void CameraComponent::SetWorldPose(const Vector3 &position, const Rotation &rota
     node_->SetTransform(parent_transform.GetInvTransformData() * position, rotation * parent_transform.GetRotation());
 }
 
+void CameraComponent::MarkCameraCut()
+{
+    camera_cut_dirty_ = true;
+
+    MarkRenderStateDirty();
+}
+
 void CameraComponent::SetExposure(float exposure)
 {
     // TODO(tqjxlm): exposure as in photography terminology
@@ -165,6 +172,8 @@ std::unique_ptr<RenderProxy> CameraComponent::CreateRenderProxy()
 
     proxy->UpdateAttribute(CalculateRenderAttribute(attribute_));
     attribute_dirty_ = false;
+    // a new proxy starts with a camera cut
+    camera_cut_dirty_ = false;
 
     return proxy;
 }
@@ -203,6 +212,13 @@ void CameraComponent::CollectAttributeUpdates(RenderProxy *proxy, bool transform
         updates.emplace_back(
             [camera_proxy = static_cast<CameraRenderProxy *>(proxy),
              attribute = CalculateRenderAttribute(attribute_)]() { camera_proxy->UpdateAttribute(attribute); });
+    }
+
+    if (camera_cut_dirty_)
+    {
+        camera_cut_dirty_ = false;
+        updates.emplace_back(
+            [camera_proxy = static_cast<CameraRenderProxy *>(proxy)]() { camera_proxy->MarkCameraCut(); });
     }
 }
 

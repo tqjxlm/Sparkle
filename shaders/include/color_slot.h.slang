@@ -13,6 +13,16 @@ struct SceneColorOutput
 #endif
 };
 
+// the forward base pass, whose VELOCITY variant also writes the device depth, as GBuffer does, for temporal passes
+struct ForwardOutput
+{
+    [[vk::location(1)]] float4 color : SV_Target1;
+#ifdef VELOCITY
+    [[vk::location(3)]] float depth_copy : SV_Target3;
+    [[vk::location(4)]] float2 velocity : SV_Target4;
+#endif
+};
+
 struct GBufferOutput
 {
     [[vk::location(2)]] uint4 packed : SV_Target2;
@@ -20,6 +30,13 @@ struct GBufferOutput
 #ifdef VELOCITY
     [[vk::location(4)]] float2 velocity : SV_Target4;
 #endif
+};
+
+// an output that later passes read as SceneColor, and the texture the pass keeps for the next frame
+struct HistoryOutput
+{
+    [[vk::location(1)]] float4 color : SV_Target1;
+    [[vk::location(5)]] float4 history : SV_Target5;
 };
 
 #endif // COLOR_SLOT_H_

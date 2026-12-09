@@ -348,6 +348,7 @@ void SessionManager::ApplyCamera(CameraComponent *camera)
     const auto &state = *pending_camera_;
     const Rotation rotation = utilities::Vector4AsQuaternion(state.rotation);
     camera->SetWorldPose(state.translation, rotation);
+    camera->MarkCameraCut();
 
     if (state.focus_distance)
     {

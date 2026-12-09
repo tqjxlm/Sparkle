@@ -1,17 +1,25 @@
 #include "renderer/renderer/RasterRenderer.h"
 
+#include "core/Logger.h"
 #include "core/Profiler.h"
 #include "renderer/denoiser/Reconstruction.h"
 #include "renderer/graph/RenderGraph.h"
 #include "renderer/pass/DepthPass.h"
 #include "renderer/pass/LightingInputs.h"
+#include "renderer/pass/ReprojectionPass.h"
 #include "renderer/pass/SkyBoxPass.h"
+#include "renderer/pass/TaaPass.h"
 #include "renderer/pass/ToneMappingPass.h"
+#include "renderer/proxy/CameraRenderProxy.h"
 #include "renderer/proxy/DirectionalLightRenderProxy.h"
 #include "renderer/proxy/SceneRenderProxy.h"
 #include "renderer/proxy/SkyRenderProxy.h"
 #include "renderer/resource/ImageBasedLighting.h"
+#include "renderer/upscaler/Upscaler.h"
+#include "renderer/upscaler/UpscalerFactory.h"
 #include "rhi/RHI.h"
+
+#include <algorithm>
 
 namespace sparkle
 {
@@ -59,6 +67,7 @@ void RasterRenderer::InitRenderResources()
 
     InitPostChain(ToneMappingPass::ScreenFormat, PostChain::ScreenPass::ToneMapping);
 
+    writes_velocity_ = NeedsVelocity();
     InitVelocityPasses();
 }
 
@@ -80,9 +89,121 @@ RGTexture RasterRenderer::CreateVelocity(RenderGraph &graph) const
     return writes_velocity_ ? graph.CreateTexture(VelocityName, VelocityDesc) : RGTexture{};
 }
 
+bool RasterRenderer::IsReadyForAutoScreenshot() const
+{
+    return Renderer::IsReadyForAutoScreenshot() &&
+           (temporal_aa_ == RenderConfig::RasterAa::Off || temporal_frames_ >= TemporalWarmupFrames);
+}
+
+bool RasterRenderer::NeedsTemporal() const
+{
+    return render_config_.raster_aa != RenderConfig::RasterAa::Off && !ShowsReprojection();
+}
+
+bool RasterRenderer::ShowsReprojection() const
+{
+    return render_config_.debug_mode == RenderConfig::DebugMode::Reprojection;
+}
+
+bool RasterRenderer::NeedsVelocity() const
+{
+    return NeedsTemporal() || ShowsReprojection() || render_config_.render_graph_view == VelocityName;
+}
+
 Vector2 RasterRenderer::NextViewJitter()
 {
-    return NeedsTemporal() ? ComputeJitter(jitter_index_++, resolution_.scene, resolution_.output) : Vector2::Zero();
+    view_jitter_ =
+        NeedsTemporal() ? ComputeJitter(jitter_index_++, resolution_.scene, resolution_.output) : Vector2::Zero();
+    return view_jitter_;
+}
+
+void RasterRenderer::OnResize()
+{
+    upscalers_.Resize(resolution_.scene, resolution_.output);
+    temporal_frames_ = 0;
+}
+
+Upscaler *RasterRenderer::GetUpscaler(UpscalerProvider provider)
+{
+    return upscalers_.Get(provider, [this](UpscalerProvider created) {
+        return CreateUpscaler(created,
+                              {
+                                  .input_size = resolution_.scene,
+                                  .output_size = resolution_.output,
+                                  .output_format = SceneColorDesc.format,
+                              },
+                              rhi_);
+    });
+}
+
+std::pair<RenderConfig::RasterAa, Upscaler *> RasterRenderer::SelectTemporalAa(RenderConfig::RasterAa requested)
+{
+    using Aa = RenderConfig::RasterAa;
+
+    const auto upscale = [this](Aa aa, UpscalerProvider provider) {
+        Upscaler *upscaler = GetUpscaler(provider);
+        return std::pair{upscaler ? aa : Aa::Taa, upscaler};
+    };
+
+    switch (requested)
+    {
+    case Aa::Fsr:
+        return upscale(Aa::Fsr, UpscalerProvider::Fsr);
+    case Aa::MetalFx:
+        return upscale(Aa::MetalFx, UpscalerProvider::MetalFx);
+    case Aa::Auto: {
+        // MetalFX exists only on Apple platforms
+        const auto metal_fx = FRAMEWORK_APPLE ? upscale(Aa::MetalFx, UpscalerProvider::MetalFx)
+                                              : std::pair<Aa, Upscaler *>{Aa::Taa, nullptr};
+        // FSR gains least over TAA where it costs most: on mobile GPUs and software rasterizers
+        const bool fsr_suits = !(PLATFORM_ANDROID || PLATFORM_IOS) && rhi_->HasPhysicalGpu();
+        return metal_fx.second || !fsr_suits ? metal_fx : upscale(Aa::Fsr, UpscalerProvider::Fsr);
+    }
+    default:
+        return {requested, nullptr};
+    }
+}
+
+void RasterRenderer::UpdateTemporalAa()
+{
+    const auto requested = NeedsTemporal() ? render_config_.raster_aa : RenderConfig::RasterAa::Off;
+    const auto [aa, upscaler] = SelectTemporalAa(requested);
+
+    auto *camera = scene_render_proxy_->GetCamera();
+    const bool reset = aa != temporal_aa_ || upscaler != upscaler_ || camera->IsHistoryInvalid();
+    if (aa != temporal_aa_)
+    {
+        if (aa != requested && requested != RenderConfig::RasterAa::Auto)
+        {
+            Log(Warn, "raster_aa: {} unavailable, using {}", Enum2Str(requested), Enum2Str(aa));
+        }
+        Log(Info, "raster_aa: effective {}", Enum2Str(aa));
+    }
+    temporal_aa_ = aa;
+    upscaler_ = upscaler;
+    temporal_frames_ = reset ? 0 : std::min(temporal_frames_ + 1, TemporalWarmupFrames);
+
+    if (temporal_aa_ == RenderConfig::RasterAa::Taa && !taa_pass_)
+    {
+        taa_pass_ = PipelinePass::Create<TaaPass>(render_config_, rhi_);
+    }
+
+    if (ShowsReprojection() && !reprojection_pass_)
+    {
+        reprojection_pass_ = PipelinePass::Create<ReprojectionPass>(render_config_, rhi_);
+    }
+
+    if (upscaler_)
+    {
+        upscaler_->UpdateFrameData({
+            .projection = camera->GetProjectionMatrix(),
+            .jitter = view_jitter_,
+            .near_plane = camera->GetNear(),
+            .far_plane = camera->GetFar(),
+            .delta_time = render_config_.delta_time,
+            .reset_history = reset,
+        });
+    }
 }
 
 RGTexture RasterRenderer::BuildGraph(RenderGraph &graph)
@@ -115,7 +236,21 @@ RGTexture RasterRenderer::BuildGraph(RenderGraph &graph)
                              scene.velocity);
     }
 
-    return scene.color;
+    if (ShowsReprojection())
+    {
+        return reprojection_pass_->AddTo(graph, scene.color, scene.velocity);
+    }
+
+    switch (temporal_aa_)
+    {
+    case RenderConfig::RasterAa::Taa:
+        return taa_pass_->AddTo(graph, scene.color, scene.depth_copy, scene.velocity, view_jitter_);
+    case RenderConfig::RasterAa::Fsr:
+    case RenderConfig::RasterAa::MetalFx:
+        return upscaler_->AddTo(graph, {.color = scene.color, .depth = scene.depth_copy, .motion = scene.velocity});
+    default:
+        return scene.color;
+    }
 }
 
 void RasterRenderer::Update()
@@ -124,12 +259,13 @@ void RasterRenderer::Update()
 
     HandleSceneChanges();
 
-    if (const bool writes_velocity = NeedsTemporal() || render_config_.render_graph_view == VelocityName;
-        writes_velocity != writes_velocity_)
+    if (const bool writes_velocity = NeedsVelocity(); writes_velocity != writes_velocity_)
     {
         writes_velocity_ = writes_velocity;
         InitVelocityPasses();
     }
+
+    UpdateTemporalAa();
 
     auto *directional_light = scene_render_proxy_->GetDirectionalLight();
 

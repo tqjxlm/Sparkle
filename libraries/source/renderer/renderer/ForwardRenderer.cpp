@@ -28,8 +28,8 @@ RasterRenderer::SceneTextures ForwardRenderer::AddScenePasses(RenderGraph &graph
     const auto scene_color = graph.CreateTexture("SceneColor", SceneColorDesc);
     const auto scene_depth = graph.CreateTexture("SceneDepth", SceneDepthDesc);
     const auto velocity = CreateVelocity(graph);
-    scene_color_pass_->AddTo(graph, lighting, scene_color, scene_depth, velocity);
-    return {.color = scene_color, .depth = scene_depth, .velocity = velocity};
+    const auto depth_copy = scene_color_pass_->AddTo(graph, lighting, scene_color, scene_depth, velocity);
+    return {.color = scene_color, .depth = scene_depth, .depth_copy = depth_copy, .velocity = velocity};
 }
 
 ForwardRenderer::~ForwardRenderer() = default;

@@ -99,21 +99,32 @@ public:
         return pixels_dirty_;
     }
 
+    // the view does not continue the frames before it: the proxy renders its first frame, became the active camera or
+    // jumped to an unrelated pose (CameraComponent::MarkCameraCut). the view's previous view-projection is its current
+    // one, so camera motion is zero
     void MarkCameraCut()
     {
         camera_cut_ = 1;
     }
 
-    // the view does not continue the frames before it: the proxy renders its first frame or became the active camera.
-    // it stays set until the renderer consumes it.
-    [[nodiscard]] bool IsCameraCut() const
+    // what the pixels show changed while the view continues: temporal history no longer applies
+    void MarkHistoryInvalid()
     {
-        return camera_cut_;
+        history_invalid_ = 1;
     }
 
-    void ClearCameraCut()
+    // temporal history does not carry into this frame: a camera cut or MarkHistoryInvalid, never camera motion alone.
+    // it stays set until the renderer consumes it with ClearHistoryInvalid
+    [[nodiscard]] bool IsHistoryInvalid() const
+    {
+        return camera_cut_ || history_invalid_;
+    }
+
+    // also ends the camera cut
+    void ClearHistoryInvalid()
     {
         camera_cut_ = 0;
+        history_invalid_ = 0;
     }
 
     [[nodiscard]] auto GetAttribute() const
@@ -196,6 +207,9 @@ private:
     Mat4 prev_view_projection_matrix_;
     Vector2 jitter_ = Vector2::Zero();
 
+    // the output_image the history belongs to
+    RenderConfig::OutputImage output_image_;
+
     float aspect_ratio_;
     // the scene resolution the projection and the accumulated pixels belong to
     Vector2UInt scene_resolution_ = Vector2UInt::Zero();
@@ -211,5 +225,6 @@ private:
     uint32_t attribute_dirty_ : 1 = 1;
     uint32_t need_cpu_frame_buffer_ : 1 = 0;
     uint32_t camera_cut_ : 1 = 1;
+    uint32_t history_invalid_ : 1 = 0;
 };
 } // namespace sparkle

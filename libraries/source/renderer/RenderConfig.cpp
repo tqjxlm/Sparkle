@@ -16,6 +16,10 @@ static ConfigValue<std::string> config_output_image("output_image", "output imag
                                                     Enum2Str<RenderConfig::OutputImage::SceneColor>(), true);
 static ConfigValue<std::string> config_debug_mode("debug_mode", "debug mode", "renderer",
                                                   Enum2Str<RenderConfig::DebugMode::Color>(), true);
+static ConfigValue<std::string> config_raster_aa("raster_aa",
+                                                 "temporal anti-aliasing of the raster pipelines: off, taa, fsr, "
+                                                 "metalfx, or auto",
+                                                 "renderer", Enum2Str<RenderConfig::RasterAa::Off>(), true);
 static ConfigValue<uint32_t> config_spp("spp", "num rays per sample per frame", "renderer", 1);
 static ConfigValue<bool> config_dynamic_spp("dynamic_spp", "use dynamic spp depending on framerate", "renderer", false,
                                             true);
@@ -84,6 +88,7 @@ void RenderConfig::Init()
     ConfigCollectionHelper::RegisterConfig(this, config_pipeline, pipeline);
     ConfigCollectionHelper::RegisterConfig(this, config_output_image, output_image);
     ConfigCollectionHelper::RegisterConfig(this, config_debug_mode, debug_mode);
+    ConfigCollectionHelper::RegisterConfig(this, config_raster_aa, raster_aa);
     ConfigCollectionHelper::RegisterConfig(this, config_spp, sample_per_pixel);
     ConfigCollectionHelper::RegisterConfig(this, config_bounce, max_bounce);
     ConfigCollectionHelper::RegisterConfig(this, config_max_spp, max_sample_per_pixel);
