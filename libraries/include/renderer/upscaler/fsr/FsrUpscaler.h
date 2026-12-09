@@ -9,15 +9,10 @@ struct FfxFsr3UpscalerContext;
 namespace sparkle
 {
 class FfxBackend;
-class RHIBuffer;
-class RHIComputePass;
 class RHIContext;
-class RHIPipelineState;
-class RHIShader;
 
-// AMD FSR 3.1 temporal upscaler, run by FfxBackend on the engine's RHI. A compute pass turns the path tracer's view
-// distance into device depth; FSR reads the color, that depth and the guides' motion vectors at input size and writes
-// its output at output size.
+// AMD FSR 3.1 temporal upscaler, run by FfxBackend on the engine's RHI. FSR reads the color, depth and motion at input
+// size and writes its output at output size.
 class FsrUpscaler final : public Upscaler
 {
 public:
@@ -65,15 +60,9 @@ private:
     std::unique_ptr<FfxFsr3UpscalerContext> context_;
 
     RHIResourceRef<RHIImage> output_;
-    RHIResourceRef<RHIImage> depth_;
     // FSR's shared resources, which its API leaves to the application
     RHIResourceRef<RHIImage> dilated_depth_;
     RHIResourceRef<RHIImage> dilated_motion_vectors_;
     RHIResourceRef<RHIImage> reconstructed_previous_nearest_depth_;
-
-    RHIResourceRef<RHIShader> depth_shader_;
-    RHIResourceRef<RHIPipelineState> depth_pipeline_;
-    RHIResourceRef<RHIComputePass> depth_pass_;
-    RHIResourceRef<RHIBuffer> depth_ubo_;
 };
 } // namespace sparkle

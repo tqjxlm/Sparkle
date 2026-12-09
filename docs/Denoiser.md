@@ -49,7 +49,7 @@ PathTracingDenoiserInputs  owns the six input textures, allocated only while a p
         |
 GPURenderer                selects and keeps the effective providers
         +-- NrdDenoiser       nrd_pack -> ReBLUR -> nrd_resolve
-        |     +-- FsrUpscaler   depth preparation -> FSR 3.1 passes
+        |     +-- FsrUpscaler   DeviceDepth -> FSR 3.1 passes
         +-- MetalFxDenoiser   input preparation -> temporal denoised scaler -> resolve
         |
 ToneMappingPass            displays the last provider's output, then screenshots, UI and present
@@ -61,6 +61,20 @@ ToneMappingPass            displays the last provider's output, then screenshots
 * NRD's and MetalFX's per-stage GPU times go through `PassTimingAggregator` and appear in the log under each provider's tag, e.g. `[NrdPerf]`. FSR's passes are not timed.
 
 Key files: [Denoiser](../libraries/include/renderer/denoiser/Denoiser.h), [DenoiserFactory](../libraries/include/renderer/denoiser/DenoiserFactory.h), [Upscaler](../libraries/include/renderer/upscaler/Upscaler.h), [UpscalerFactory](../libraries/include/renderer/upscaler/UpscalerFactory.h), [ProviderCache](../libraries/include/renderer/denoiser/ProviderCache.h), [PathTracingDenoiserInputs](../libraries/include/renderer/resource/PathTracingDenoiserInputs.h).
+
+## Upscalers
+
+An `Upscaler` reconstructs a frame at input size to output size. The gpu path tracer runs one after its denoiser; the raster pipelines run one in place of a scene-resolution anti-aliasing pass. Every provider takes the same inputs ([UpscalerInputs](../libraries/include/renderer/upscaler/Upscaler.h)), all at input size:
+
+| input    | content                                                                                     |
+| -------- | ------------------------------------------------------------------------------------------- |
+| `color`  | scene-linear HDR, jittered                                                                  |
+| `depth`  | R32Float device depth: 0 near, 1 far (not reversed, finite far plane), sky 1                |
+| `motion` | screen motion in `.xy` ([convention](#motion-vectors-and-jitter)), RG16Float or RGBA16Float |
+
+The frame data carries the unjittered projection and the jitter, which each provider converts as the [table](#motion-vectors-and-jitter) lists. No provider takes an exposure input; scene color reaches them at exposure 1.
+
+The gpu path tracer derives the depth from its primary-hit guides in a `DeviceDepth` compute pass ([device_depth.cs.slang](../shaders/ray_trace/device_depth.cs.slang)), which runs only while an upscaler does, and passes the guides' RGBA16Float motion. The raster pipelines pass their `DepthCopy` and `Velocity` ([Render Graph](RenderGraph.md#renderers)).
 
 ## Display Handoff
 
@@ -115,7 +129,7 @@ FSR is optional: it is built by default, and `build.py --strip_fsr` (CMake `ENAB
 * Each pass's resource table lists every resource its HLSL declares; the ones a compiled pass does not use are [inactive](Architecture.md#shader-bindings). FfxBackend reports the tables' names to FSR, which matches its resources to them.
 * On Metal, a kernel takes at most 8 read_write textures, and the passes' texture atomics need MSL 3.1 and an Apple6 GPU. AMD's luma pyramid pass binds all six SPD mips but touches only the last one, so [its entry](../shaders/fsr/fsr3upscaler_luma_pyramid.cs.slang) replaces AMD's pass file and declares mip 5 alone; slang would otherwise keep the five unreachable ones.
 * FfxBackend creates FSR's resources as RHI images. A format the RHI lacks (8-bit dual channel, 16-bit snorm, packed 11-11-10, two-channel 32-bit) becomes the closest wider float format. Every job transitions the images it touches to the layout of that use, and clears run as compute dispatches.
-* The inputs are the color, device depth that `fsr_prepare_depth` derives from the guides' view distance, and the guides' motion vectors, which run from the current to the previous position in uv; sky pixels carry the motion of camera rotation alone. FSR places a pixel's sample at its center minus the jitter, so it receives the jitter negated.
+* It reads the [upscaler inputs](#upscalers) as they are: its context flags declare HDR color and depth that grows away from the camera to a finite far plane, and its motion vectors are scaled from uv to render pixels. FSR places a pixel's sample at its center minus the jitter, so it receives the jitter negated.
 * A resolution or render scale change recreates the FSR context, which restarts its history.
 
 Key files: [FsrUpscaler](../libraries/include/renderer/upscaler/fsr/FsrUpscaler.h), [FfxBackend](../libraries/include/renderer/upscaler/fsr/FfxBackend.h).

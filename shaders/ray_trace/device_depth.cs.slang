@@ -1,4 +1,4 @@
-// Converts the path tracer's primary-hit view distance to the device depth FSR reconstructs geometry from. Sky pixels
+// Converts the path tracer's primary-hit view distance to the device depth an upscaler reads: 0 near, 1 far. Sky pixels
 // sit on the far plane.
 
 [[vk::binding(0, 0)]] cbuffer ubo

@@ -137,7 +137,7 @@ Every frame ends with the post chain (`PostChain`): the screen pass (`ToneMappin
 
 * **Forward:** `DirectionalShadow` | `BasePass` + `SkyBox` + `ToneMapping` + `Ui` | `Present`, with SceneColor and SceneDepth memoryless.
 * **Deferred:** `DirectionalShadow` | `GBuffer` + `Lighting` + `SkyBox` + `ToneMapping` + `Ui` | `Present`. Lighting reads the GBuffer and a depth copy pixel-locally (Metal cannot fetch depth, so `GBuffer` also writes the device depth to an `R32Float` DepthCopy slot), and GBufferPacked, DepthCopy, SceneDepth and SceneColor are memoryless: 32 B of color per pixel plus depth.
-* **GPU:** `ClearAccumulator` when the camera moved or the scene changed, `BuildTLAS` (Copy), `PathTrace` (Compute), one External pass per denoiser and upscaler ([Denoiser.md](Denoiser.md)), then the post chain.
+* **GPU:** `ClearAccumulator` when the camera moved or the scene changed, `BuildTLAS` (Copy), `PathTrace` (Compute), one External pass per denoiser and upscaler ([Denoiser.md](Denoiser.md)) with `DeviceDepth` (Compute) before an upscaler, then the post chain.
 * **CPU:** an `Upload` Copy pass from the host-tone-mapped buffer into SceneColor, then the post chain.
 * **IBL cook:** while a map cooks on the GPU, `ImageBasedLighting::AddCookPasses` starts the Forward or Deferred graph with one cook step per map; `IblCookAccelerator` runs steps in graphs of their own. The GPU and CPU renderers never sample the IBL, so no map cooks under them; the first Forward or Deferred frame cooks it.
 

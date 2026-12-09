@@ -21,6 +21,7 @@ class Denoiser;
 class Upscaler;
 class EmissiveTriangles;
 class PathTracingDenoiserInputs;
+struct DenoiserInputs;
 
 class GPURenderer : public Renderer
 {
@@ -47,6 +48,9 @@ private:
     void CreateAccumulator();
 
     [[nodiscard]] RGTexture BuildGraph(RenderGraph &graph) override;
+
+    // the R32Float device depth of the primary hits, which an upscaler reads
+    [[nodiscard]] RGTexture AddDeviceDepth(RenderGraph &graph, const DenoiserInputs &inputs);
 
     void InitSceneRenderResources();
 
@@ -83,6 +87,11 @@ private:
     RHIResourceRef<RHIImage> displayed_image_;
 
     RHIResourceRef<RHIPipelineState> pipeline_state_;
+
+    RHIResourceRef<RHIShader> device_depth_shader_;
+    RHIResourceRef<RHIPipelineState> device_depth_pipeline_;
+    RHIResourceRef<RHIComputePass> device_depth_pass_;
+    RHIResourceRef<RHIBuffer> device_depth_ubo_;
 
     SkyRenderProxy *bound_sky_proxy_ = nullptr;
 
