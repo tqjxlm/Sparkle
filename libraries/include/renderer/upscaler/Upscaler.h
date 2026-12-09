@@ -59,7 +59,8 @@ public:
     virtual void Resize(const Vector2UInt &input_size, const Vector2UInt &output_size) = 0;
 
     // adds the frame's upscaling to `graph` and returns the texture it leaves for display at output size. a provider
-    // whose encoding fails stops being ready, so the next frame selects its fallback.
+    // whose encoding fails stops being ready, so the next frame selects its fallback; one that cannot take the inputs
+    // adds nothing and returns `inputs.color`.
     [[nodiscard]] virtual RGTexture AddTo(RenderGraph &graph, const UpscalerInputs &inputs) = 0;
 };
 } // namespace sparkle

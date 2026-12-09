@@ -3,6 +3,7 @@
 #include "MetalFxDenoiser.h"
 
 #include "MetalContext.h"
+#include "MetalFxTexture.h"
 #include "MetalImage.h"
 #include "MetalRHIInternal.h"
 #include "core/Logger.h"
@@ -28,10 +29,6 @@ namespace sparkle
 {
 namespace
 {
-constexpr MTLTextureUsage KnownTextureUsages = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite |
-                                               MTLTextureUsageRenderTarget | MTLTextureUsagePixelFormatView |
-                                               MTLTextureUsageShaderAtomic;
-
 #if SPARKLE_HAS_METALFX_DENOISED
 simd_float4x4 ToSimdMatrix(const Mat4 &source)
 {
@@ -46,18 +43,6 @@ simd_float4x4 ToSimdMatrix(const Mat4 &source)
     return result;
 }
 #endif
-
-bool HasOnlyKnownUsages(MTLTextureUsage usage, const char *name)
-{
-    const auto unsupported = usage & ~KnownTextureUsages;
-    if (unsupported == 0)
-    {
-        return true;
-    }
-
-    Log(Error, "MetalFX: {} requests unsupported texture usage bits 0x{:x}", name, static_cast<uint64_t>(unsupported));
-    return false;
-}
 } // namespace
 
 class MetalFxPrepareShader : public RHIShaderInfo
@@ -122,43 +107,6 @@ struct MetalFxDenoiser::Impl
     explicit Impl(RHIContext *in_rhi, const DenoiserDesc &in_desc)
         : rhi(in_rhi), desc(in_desc), timings(in_rhi, "MetalFxPerf", in_desc.max_frames_in_flight)
     {
-    }
-
-    RHIResourceRef<MetalImage> CreatePreparedTexture(PixelFormat format, MTLTextureUsage required_usage, bool writable,
-                                                     Vector2UInt size, const char *name)
-    {
-        if (!HasOnlyKnownUsages(required_usage, name))
-        {
-            return nullptr;
-        }
-
-        MTLTextureDescriptor *descriptor =
-            [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:GetMetalPixelFormat(format)
-                                                               width:size.x()
-                                                              height:size.y()
-                                                           mipmapped:NO];
-        descriptor.storageMode = MTLStorageModePrivate;
-        descriptor.usage = required_usage | MTLTextureUsageShaderRead;
-        if (writable)
-        {
-            descriptor.usage |= MTLTextureUsageShaderWrite;
-        }
-
-        id<MTLTexture> texture = [context->GetDevice() newTextureWithDescriptor:descriptor];
-        if (!texture)
-        {
-            Log(Error, "MetalFX: failed to allocate {}", name);
-            return nullptr;
-        }
-        SetDebugInfo(texture, name);
-
-        RHIImage::Attribute attribute{.format = format,
-                                      .width = size.x(),
-                                      .height = size.y(),
-                                      .usages = writable ? RHIImage::ImageUsage::Texture | RHIImage::ImageUsage::UAV
-                                                         : RHIImage::ImageUsage::Texture,
-                                      .memory_properties = RHIMemoryProperty::DeviceLocal};
-        return rhi->CreateResource<MetalImage>(attribute, texture, name);
     }
 
     void CreatePipelines()
@@ -244,24 +192,24 @@ struct MetalFxDenoiser::Impl
             return false;
         }
 
-        color = CreatePreparedTexture(PixelFormat::RGBAFloat16, new_scaler.colorTextureUsage, true, desc.input_size,
-                                      "MetalFxColor");
-        depth = CreatePreparedTexture(PixelFormat::R32Float, new_scaler.depthTextureUsage, true, desc.input_size,
-                                      "MetalFxDepth");
-        motion = CreatePreparedTexture(PixelFormat::RGFloat16, new_scaler.motionTextureUsage, true, desc.input_size,
-                                       "MetalFxMotion");
-        diffuse_albedo = CreatePreparedTexture(PixelFormat::RGBAFloat16, new_scaler.diffuseAlbedoTextureUsage, true,
-                                               desc.input_size, "MetalFxDiffuseAlbedo");
-        specular_albedo = CreatePreparedTexture(PixelFormat::RGBAFloat16, new_scaler.specularAlbedoTextureUsage, true,
-                                                desc.input_size, "MetalFxSpecularAlbedo");
-        normal = CreatePreparedTexture(PixelFormat::RGBAFloat16, new_scaler.normalTextureUsage, true, desc.input_size,
-                                       "MetalFxNormal");
-        roughness = CreatePreparedTexture(PixelFormat::R16Float, new_scaler.roughnessTextureUsage, true,
-                                          desc.input_size, "MetalFxRoughness");
+        color = CreateMetalFxTexture(rhi, PixelFormat::RGBAFloat16, new_scaler.colorTextureUsage, true, desc.input_size,
+                                     "MetalFxColor");
+        depth = CreateMetalFxTexture(rhi, PixelFormat::R32Float, new_scaler.depthTextureUsage, true, desc.input_size,
+                                     "MetalFxDepth");
+        motion = CreateMetalFxTexture(rhi, PixelFormat::RGFloat16, new_scaler.motionTextureUsage, true, desc.input_size,
+                                      "MetalFxMotion");
+        diffuse_albedo = CreateMetalFxTexture(rhi, PixelFormat::RGBAFloat16, new_scaler.diffuseAlbedoTextureUsage, true,
+                                              desc.input_size, "MetalFxDiffuseAlbedo");
+        specular_albedo = CreateMetalFxTexture(rhi, PixelFormat::RGBAFloat16, new_scaler.specularAlbedoTextureUsage,
+                                               true, desc.input_size, "MetalFxSpecularAlbedo");
+        normal = CreateMetalFxTexture(rhi, PixelFormat::RGBAFloat16, new_scaler.normalTextureUsage, true,
+                                      desc.input_size, "MetalFxNormal");
+        roughness = CreateMetalFxTexture(rhi, PixelFormat::R16Float, new_scaler.roughnessTextureUsage, true,
+                                         desc.input_size, "MetalFxRoughness");
         // writable: while the scaler output is displayed, the render graph declares the scaler's write as a
         // storage write
-        output = CreatePreparedTexture(PixelFormat::RGBAFloat16, new_scaler.outputTextureUsage, true, desc.output_size,
-                                       "MetalFxOutput");
+        output = CreateMetalFxTexture(rhi, PixelFormat::RGBAFloat16, new_scaler.outputTextureUsage, true,
+                                      desc.output_size, "MetalFxOutput");
         if (!color || !depth || !motion || !diffuse_albedo || !specular_albedo || !normal || !roughness || !output)
         {
             return false;
