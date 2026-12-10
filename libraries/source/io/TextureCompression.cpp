@@ -214,11 +214,11 @@ astcenc_profile GetAstcProfile(PixelFormat format)
 class AstcContext
 {
 public:
-    AstcContext(PixelFormat format, float quality)
+    AstcContext(PixelFormat format, float quality, unsigned flags = 0)
     {
         astcenc_config config;
         const unsigned block_dim = GetBlockDim(format);
-        auto status = astcenc_config_init(GetAstcProfile(format), block_dim, block_dim, 1, quality, 0, &config);
+        auto status = astcenc_config_init(GetAstcProfile(format), block_dim, block_dim, 1, quality, flags, &config);
         if (status == ASTCENC_SUCCESS)
         {
             status = astcenc_context_alloc(&config, 1, &context_, nullptr);
@@ -590,74 +590,41 @@ void EncodeBc7Mip(const uint8_t *rgba, unsigned width, unsigned height, const bc
     }
 }
 
-bool DecodeAstcMip(const uint8_t *blocks, size_t blocks_size, unsigned width, unsigned height, PixelFormat format,
-                   uint8_t *out_rgba)
+bool DecodeAstcMipWithContext(astcenc_context *context, const uint8_t *blocks, size_t blocks_size, unsigned width,
+                              unsigned height, astcenc_type data_type, void *out)
 {
-    astcenc_config config;
-    const unsigned block_dim = GetBlockDim(format);
-    auto status = astcenc_config_init(GetAstcProfile(format), block_dim, block_dim, 1, ASTCENC_PRE_MEDIUM,
-                                      ASTCENC_FLG_DECOMPRESS_ONLY, &config);
-    if (status != ASTCENC_SUCCESS)
+    if (context == nullptr)
     {
-        Log(Error, "astc decode config failed: {}", astcenc_get_error_string(status));
         return false;
     }
 
-    astcenc_context *context = nullptr;
-    status = astcenc_context_alloc(&config, 1, &context, nullptr);
-    if (status != ASTCENC_SUCCESS)
-    {
-        Log(Error, "astc decode context failed: {}", astcenc_get_error_string(status));
-        return false;
-    }
-
-    void *slice = out_rgba;
-    astcenc_image image{.dim_x = width, .dim_y = height, .dim_z = 1, .data_type = ASTCENC_TYPE_U8, .data = &slice};
+    void *slice = out;
+    astcenc_image image{.dim_x = width, .dim_y = height, .dim_z = 1, .data_type = data_type, .data = &slice};
     const astcenc_swizzle swizzle{ASTCENC_SWZ_R, ASTCENC_SWZ_G, ASTCENC_SWZ_B, ASTCENC_SWZ_A};
 
-    status = astcenc_decompress_image(context, blocks, blocks_size, &image, &swizzle, 0);
-    astcenc_context_free(context);
+    const auto status = astcenc_decompress_image(context, blocks, blocks_size, &image, &swizzle, 0);
     if (status != ASTCENC_SUCCESS)
     {
         Log(Error, "astc decode failed: {}", astcenc_get_error_string(status));
         return false;
     }
-    return true;
+    return astcenc_decompress_reset(context) == ASTCENC_SUCCESS;
 }
 
-bool DecodeAstcHdrMip(const uint8_t *blocks, size_t blocks_size, unsigned width, unsigned height, PixelFormat format,
-                      Half *out_fp16)
+bool IsAstcFormat(PixelFormat format)
 {
-    astcenc_config config;
-    const unsigned block_dim = GetBlockDim(format);
-    auto status = astcenc_config_init(GetAstcProfile(format), block_dim, block_dim, 1, ASTCENC_PRE_MEDIUM,
-                                      ASTCENC_FLG_DECOMPRESS_ONLY, &config);
-    if (status != ASTCENC_SUCCESS)
-    {
-        Log(Error, "astc hdr decode config failed: {}", astcenc_get_error_string(status));
-        return false;
-    }
+    return format == PixelFormat::ASTC4x4Srgb || format == PixelFormat::ASTC4x4Unorm ||
+           format == PixelFormat::ASTC6x6Srgb || format == PixelFormat::ASTC6x6Unorm ||
+           format == PixelFormat::ASTC4x4HDR;
+}
 
-    astcenc_context *context = nullptr;
-    status = astcenc_context_alloc(&config, 1, &context, nullptr);
-    if (status != ASTCENC_SUCCESS)
+PixelFormat DecodedPixelFormat(PixelFormat format)
+{
+    if (IsHDRCompressedFormat(format))
     {
-        Log(Error, "astc hdr decode context failed: {}", astcenc_get_error_string(status));
-        return false;
+        return PixelFormat::RGBAFloat16;
     }
-
-    void *slice = out_fp16;
-    astcenc_image image{.dim_x = width, .dim_y = height, .dim_z = 1, .data_type = ASTCENC_TYPE_F16, .data = &slice};
-    const astcenc_swizzle swizzle{ASTCENC_SWZ_R, ASTCENC_SWZ_G, ASTCENC_SWZ_B, ASTCENC_SWZ_A};
-
-    status = astcenc_decompress_image(context, blocks, blocks_size, &image, &swizzle, 0);
-    astcenc_context_free(context);
-    if (status != ASTCENC_SUCCESS)
-    {
-        Log(Error, "astc hdr decode failed: {}", astcenc_get_error_string(status));
-        return false;
-    }
-    return true;
+    return IsSRGBFormat(format) ? PixelFormat::R8G8B8A8Srgb : PixelFormat::R8G8B8A8Unorm;
 }
 
 void DecodeBc7Mip(const uint8_t *blocks, unsigned width, unsigned height, uint8_t *out_rgba)
@@ -688,6 +655,27 @@ void DecodeBc7Mip(const uint8_t *blocks, unsigned width, unsigned height, uint8_
                 }
             }
         }
+    }
+}
+
+void DecodeMipInto(const uint8_t *mip_data, size_t mip_size, unsigned width, unsigned height, PixelFormat format,
+                   astcenc_context *astc_context, uint8_t *out, size_t out_size)
+{
+    if (format == PixelFormat::BC6HUfloat)
+    {
+        DecodeBc6hMip(mip_data, width, height, reinterpret_cast<Half *>(out));
+        return;
+    }
+    if (format == PixelFormat::BC7Srgb || format == PixelFormat::BC7Unorm)
+    {
+        DecodeBc7Mip(mip_data, width, height, out);
+        return;
+    }
+
+    const astcenc_type data_type = IsHDRCompressedFormat(format) ? ASTCENC_TYPE_F16 : ASTCENC_TYPE_U8;
+    if (!DecodeAstcMipWithContext(astc_context, mip_data, mip_size, width, height, data_type, out))
+    {
+        std::memset(out, 0, out_size);
     }
 }
 
@@ -1081,7 +1069,7 @@ Image2D TextureCompression::Decode(const Image2D &compressed, unsigned mip_level
 
     const unsigned width = MipDim(compressed.GetWidth(), mip_level);
     const unsigned height = MipDim(compressed.GetHeight(), mip_level);
-    const auto decoded_format = IsSRGBFormat(format) ? PixelFormat::R8G8B8A8Srgb : PixelFormat::R8G8B8A8Unorm;
+    const PixelFormat decoded_format = DecodedPixelFormat(format);
 
     size_t mip_offset = 0;
     for (auto mip = 0u; mip < mip_level; mip++)
@@ -1092,39 +1080,46 @@ Image2D TextureCompression::Decode(const Image2D &compressed, unsigned mip_level
     const size_t mip_size = GetImageMipByteSize(format, width, height);
     const auto *mip_data = compressed.GetRawData() + mip_offset;
 
-    if (IsHDRCompressedFormat(format))
-    {
-        std::vector<uint8_t> fp16(static_cast<size_t>(width) * height * GetPixelSize(PixelFormat::RGBAFloat16));
-        if (format == PixelFormat::BC6HUfloat)
-        {
-            DecodeBc6hMip(mip_data, width, height, reinterpret_cast<Half *>(fp16.data()));
-        }
-        else if (!DecodeAstcHdrMip(mip_data, mip_size, width, height, format, reinterpret_cast<Half *>(fp16.data())))
-        {
-            memset(fp16.data(), 0, fp16.size());
-        }
-        Image2D decoded_hdr(width, height, PixelFormat::RGBAFloat16, fp16);
-        decoded_hdr.SetName(compressed.GetName());
-        return decoded_hdr;
-    }
+    const auto astc_context =
+        IsAstcFormat(format) ? std::make_unique<AstcContext>(format, ASTCENC_PRE_MEDIUM, ASTCENC_FLG_DECOMPRESS_ONLY)
+                             : nullptr;
+    const size_t out_size = GetImageMipByteSize(decoded_format, width, height);
+    std::vector<uint8_t> pixels(out_size);
+    DecodeMipInto(mip_data, mip_size, width, height, format, astc_context ? astc_context->Get() : nullptr,
+                  pixels.data(), out_size);
 
-    std::vector<uint8_t> rgba(static_cast<size_t>(width) * height * 4);
-    switch (format)
-    {
-    case PixelFormat::BC7Srgb:
-    case PixelFormat::BC7Unorm:
-        DecodeBc7Mip(mip_data, width, height, rgba.data());
-        break;
-    default:
-        if (!DecodeAstcMip(mip_data, mip_size, width, height, format, rgba.data()))
-        {
-            memset(rgba.data(), 0, rgba.size());
-        }
-        break;
-    }
+    return Image2D(width, height, decoded_format, 1, std::move(pixels), compressed.GetName());
+}
 
-    Image2D decoded(width, height, decoded_format, rgba);
-    decoded.SetName(compressed.GetName());
-    return decoded;
+Image2D TextureCompression::DecodeMipChain(const Image2D &compressed)
+{
+    const PixelFormat format = compressed.GetFormat();
+    ASSERT(IsCompressedFormat(format));
+
+    const unsigned width = compressed.GetWidth();
+    const unsigned height = compressed.GetHeight();
+    const unsigned mip_count = compressed.GetMipCount();
+    const PixelFormat decoded_format = DecodedPixelFormat(format);
+
+    const auto astc_context =
+        IsAstcFormat(format) ? std::make_unique<AstcContext>(format, ASTCENC_PRE_MEDIUM, ASTCENC_FLG_DECOMPRESS_ONLY)
+                             : nullptr;
+    std::vector<uint8_t> chain(MipChainByteSize(decoded_format, width, height, mip_count));
+    size_t in_offset = 0;
+    size_t out_offset = 0;
+    for (auto mip = 0u; mip < mip_count; mip++)
+    {
+        const unsigned mip_width = MipDim(width, mip);
+        const unsigned mip_height = MipDim(height, mip);
+        const size_t mip_size = GetImageMipByteSize(format, mip_width, mip_height);
+        const size_t out_size = GetImageMipByteSize(decoded_format, mip_width, mip_height);
+        DecodeMipInto(compressed.GetRawData() + in_offset, mip_size, mip_width, mip_height, format,
+                      astc_context ? astc_context->Get() : nullptr, chain.data() + out_offset, out_size);
+        in_offset += mip_size;
+        out_offset += out_size;
+    }
+    ASSERT(out_offset == chain.size());
+
+    return Image2D(width, height, decoded_format, mip_count, std::move(chain), compressed.GetName());
 }
 } // namespace sparkle

@@ -33,15 +33,14 @@ public:
         memcpy(pixels_.data(), pixels.data(), pixels.size());
     }
 
-    // block-compressed image owning a full mip chain (mip-major, tightly packed blocks).
+    // image owning a full mip chain (mip-major, tightly packed). for block-compressed formats,
     // per-pixel access decodes lazily through EnsureDecoded
     Image2D(unsigned width, unsigned height, PixelFormat format, unsigned mip_count, std::vector<uint8_t> payload,
             std::string name)
         : pixel_format_(format), width_(width), height_(height), mip_count_(mip_count),
           size_vector_{(width_ - 1), (height_ - 1)}, pixels_(std::move(payload)),
-          decode_cache_(std::make_shared<DecodeCache>()), name_(std::move(name))
+          decode_cache_(IsCompressedFormat(format) ? std::make_shared<DecodeCache>() : nullptr), name_(std::move(name))
     {
-        ASSERT(IsCompressedFormat(format));
         channel_count_ = GetFormatChannelCount(format);
     }
 
@@ -246,16 +245,16 @@ private:
 
     [[nodiscard]] size_t GetExpectedStorageSize() const
     {
-        if (IsCompressedFormat(pixel_format_))
+        if (width_ == 0 || height_ == 0 || mip_count_ == 0 || mip_count_ > 32)
         {
-            size_t total = 0;
-            for (auto mip = 0u; mip < mip_count_; mip++)
-            {
-                total += GetImageMipByteSize(pixel_format_, std::max(width_ >> mip, 1u), std::max(height_ >> mip, 1u));
-            }
-            return total;
+            return 0;
         }
-        return static_cast<size_t>(width_) * height_ * GetPixelSize(pixel_format_);
+        size_t total = 0;
+        for (auto mip = 0u; mip < mip_count_; mip++)
+        {
+            total += GetImageMipByteSize(pixel_format_, std::max(width_ >> mip, 1u), std::max(height_ >> mip, 1u));
+        }
+        return total;
     }
 
     PixelFormat pixel_format_ = PixelFormat::Count;

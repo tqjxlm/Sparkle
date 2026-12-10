@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 
 namespace sparkle
 {
@@ -154,6 +155,22 @@ class TextureCompressionTest : public TestCase
         const auto &decoded = compressed->EnsureDecoded();
         success &= Expect(decoded.IsValid() && decoded.GetFormat() == source.GetFormat(),
                           (label + ": decode restores the source format").c_str());
+        success &= Expect(decoded.GetMipCount() == compressed->GetMipCount(),
+                          (label + ": EnsureDecoded preserves the full mip chain").c_str());
+        size_t mip_offset = 0;
+        bool mips_match = true;
+        for (auto mip = 0u; mip < compressed->GetMipCount(); mip++)
+        {
+            const Image2D expected_mip = TextureCompression::Decode(*compressed, mip);
+            if (std::memcmp(decoded.GetRawData() + mip_offset, expected_mip.GetRawData(),
+                            expected_mip.GetStorageSize()) != 0)
+            {
+                mips_match = false;
+                break;
+            }
+            mip_offset += expected_mip.GetStorageSize();
+        }
+        success &= Expect(mips_match, (label + ": EnsureDecoded mip bytes match per-mip Decode").c_str());
 
         auto fresh = TextureCompression::CreateImageFromPayload(payload, "texture_compression_copy");
         const Image2D copy = *fresh; // NOLINT(performance-unnecessary-copy-initialization)
@@ -203,10 +220,19 @@ class TextureCompressionTest : public TestCase
             return false;
         }
 
+        const auto &decoded_chain = compressed->EnsureDecoded();
+        success &= Expect(decoded_chain.IsValid() && decoded_chain.GetMipCount() == compressed->GetMipCount(),
+                          (label + ": EnsureDecoded preserves odd-dimension mip chain").c_str());
+
         constexpr double CodecTolerance = 0.01;
+        size_t chain_offset = GetImageMipByteSize(decoded_chain.GetFormat(), width, height);
         for (auto mip = 1u; mip < compressed->GetMipCount(); mip++)
         {
             const auto decoded = TextureCompression::Decode(*compressed, mip);
+            success &= Expect(std::memcmp(decoded_chain.GetRawData() + chain_offset, decoded.GetRawData(),
+                                          decoded.GetStorageSize()) == 0,
+                              (label + " " + std::to_string(mip) + ": EnsureDecoded matches per-mip Decode").c_str());
+            chain_offset += decoded.GetStorageSize();
             const size_t pixel_count = static_cast<size_t>(decoded.GetWidth()) * decoded.GetHeight();
             double red = 0.0;
             double green = 0.0;

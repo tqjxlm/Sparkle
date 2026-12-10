@@ -221,8 +221,9 @@ bool Image2D::LoadFromMemory(std::span<const char> data, const std::string &file
 const Image2D &Image2D::EnsureDecoded() const
 {
     ASSERT(IsCompressedFormat(pixel_format_) && decode_cache_);
-    std::call_once(decode_cache_->once,
-                   [this] { decode_cache_->image = std::make_shared<Image2D>(TextureCompression::Decode(*this)); });
+    std::call_once(decode_cache_->once, [this] {
+        decode_cache_->image = std::make_shared<Image2D>(TextureCompression::DecodeMipChain(*this));
+    });
     return *decode_cache_->image;
 }
 

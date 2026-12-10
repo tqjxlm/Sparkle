@@ -81,7 +81,10 @@ public:
     [[nodiscard]] static std::shared_ptr<Image2D> CreateImageFromPayload(const std::vector<char> &payload,
                                                                          const std::string &name);
 
-    // decodes one mip of a block-compressed image into RGBA8, preserving sRGB-ness
+    // decodes one mip of a block-compressed image into RGBA8 (or RGBAFloat16 for HDR), preserving sRGB-ness
     [[nodiscard]] static Image2D Decode(const Image2D &compressed, unsigned mip_level = 0);
+
+    // decodes every mip of a block-compressed image into one mip-major uncompressed Image2D
+    [[nodiscard]] static Image2D DecodeMipChain(const Image2D &compressed);
 };
 } // namespace sparkle
