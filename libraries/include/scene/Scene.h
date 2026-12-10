@@ -14,9 +14,11 @@ namespace sparkle
 {
 class SceneNode;
 class PrimitiveComponent;
+class RenderableComponent;
 class CameraComponent;
 class SceneRenderProxy;
 class Material;
+class MaterialRenderProxy;
 class DirectionalLight;
 class SkyLight;
 
@@ -66,11 +68,27 @@ public:
 
     void Tick();
 
+    // sends the render state changed since the last call to the render thread, as one render task of values
     void ProcessChange();
 
+    // main thread. the render state of an attached component changed
+    void AddRenderStateChange(RenderableComponent *component);
+
+    // main thread. the component leaves the scene before its render state change is sent
+    void RemoveRenderStateChange(RenderableComponent *component);
+
+    // main thread. the parameters of a material the scene uses changed
+    void AddMaterialChange(Material *material);
+
+    // the scene's render proxy of a material it uses, or null. the render thread holds it, or will once the render
+    // commands queued so far ran: the main thread passes it to render commands and never dereferences it
+    [[nodiscard]] MaterialRenderProxy *GetMaterialRenderProxy(Material *material) const;
+
+    // main thread. the material's render proxy reaches the render thread with its first registration
     void RegisterMaterial(Material *material);
 
-    void UnregisterMaterial(const std::shared_ptr<Material> &material);
+    // main thread. the render thread drops the material's render proxy with its last registration
+    void UnregisterMaterial(Material *material);
 
     void RegisterPrimitive(PrimitiveComponent *primitive);
 
@@ -78,6 +96,8 @@ public:
 
     [[nodiscard]] bool BoxCollides(const PrimitiveComponent *primitive) const;
 
+    // recreates every render proxy under a new scene render proxy. runs on the render thread while the main thread
+    // waits for it
     void RecreateRenderProxy();
 
     SceneRenderProxy *GetRenderProxy()
@@ -88,32 +108,37 @@ public:
 
 #pragma region Unique Components
 
-    void SetMainCamera(CameraComponent *main_camera)
-    {
-        main_camera_ = main_camera;
-    }
+    // every attached camera, light and sky registers here. the scene render proxy holds the ones that take effect.
 
+    // the last camera to attach is the main camera
     [[nodiscard]] CameraComponent *GetMainCamera() const
     {
-        return main_camera_;
+        return cameras_.empty() ? nullptr : cameras_.back();
     }
 
-    void SetDirectionalLight(DirectionalLight *light)
-    {
-        directional_light_ = light;
-    }
+    void AddCamera(CameraComponent *camera);
 
+    void RemoveCamera(CameraComponent *camera);
+
+    // the first directional light to attach takes effect
     [[nodiscard]] DirectionalLight *GetDirectionalLight() const
     {
-        return directional_light_;
+        return directional_lights_.empty() ? nullptr : directional_lights_.front();
     }
 
-    void SetSkyLight(SkyLight *light);
+    void AddDirectionalLight(DirectionalLight *light);
 
+    void RemoveDirectionalLight(DirectionalLight *light);
+
+    // the last sky light to attach takes effect
     [[nodiscard]] SkyLight *GetSkyLight() const
     {
-        return sky_light_;
+        return sky_lights_.empty() ? nullptr : sky_lights_.back();
     }
+
+    void AddSkyLight(SkyLight *light);
+
+    void RemoveSkyLight(SkyLight *light);
 
 #pragma endregion
 
@@ -130,20 +155,39 @@ public:
 private:
     static std::unique_ptr<SceneRenderProxy> CreateRenderProxy();
 
+    struct MaterialUsage
+    {
+        uint32_t count = 0;
+
+        MaterialRenderProxy *render_proxy = nullptr;
+
+        // in material_changes_
+        bool changed = false;
+    };
+
+    void AddMaterialRenderProxy(Material *material, MaterialUsage &usage);
+
+    void RemoveMaterialRenderProxy(Material *material, MaterialUsage &usage);
+
+    void SendMainCamera();
+
+    void SendDirectionalLight();
+
+    void SendSkyLight();
+
     std::unique_ptr<SceneRenderProxy> render_proxy_;
     std::unique_ptr<SceneNode> root_node_;
 
     std::unordered_set<PrimitiveComponent *> primitives_;
-    std::unordered_map<Material *, uint32_t> material_usage_;
+    std::unordered_map<Material *, MaterialUsage> material_usage_;
 
-    // every scene must have a main camera. the last camera to attach takes the role.
-    CameraComponent *main_camera_ = nullptr;
+    std::vector<RenderableComponent *> render_state_changes_;
+    std::vector<Material *> material_changes_;
 
-    // if multiple directional lights exist, only the first one takes effect.
-    DirectionalLight *directional_light_ = nullptr;
-
-    // only one sky light will take effect. new sky light overrides the existing one.
-    SkyLight *sky_light_ = nullptr;
+    // in attach order
+    std::vector<CameraComponent *> cameras_;
+    std::vector<DirectionalLight *> directional_lights_;
+    std::vector<SkyLight *> sky_lights_;
 
     std::shared_ptr<SceneAsyncTask::State> async_state_;
 

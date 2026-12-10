@@ -6,8 +6,6 @@
 
 #import <MetalKit/MetalKit.h>
 
-#define DESCRIPTOR_SET_AS_ARGUMENT_BUFFER 0
-
 namespace sparkle
 {
 template <class T> void SetDebugInfo(T &object, const std::string &label)

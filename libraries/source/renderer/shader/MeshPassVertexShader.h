@@ -6,8 +6,7 @@ namespace sparkle
 {
 class DepthOnlyVertexShader : public RHIShaderInfo
 {
-    REGISTGER_SHADER(DepthOnlyVertexShader, RHIShaderStage::Vertex, "shaders/standard/depth_only.vs.slang",
-                     "shader_main")
+    REGISTGER_SHADER(DepthOnlyVertexShader, RHIShaderStage::Vertex, "shaders/standard/depth_only.vs.slang")
 
     BEGIN_SHADER_RESOURCE_TABLE(RHIShaderResourceTable)
 
@@ -19,7 +18,7 @@ class DepthOnlyVertexShader : public RHIShaderInfo
 
 class StandardVertexShader : public RHIShaderInfo
 {
-    REGISTGER_SHADER(StandardVertexShader, RHIShaderStage::Vertex, "shaders/standard/mesh.vs.slang", "shader_main")
+    REGISTGER_SHADER(StandardVertexShader, RHIShaderStage::Vertex, "shaders/standard/mesh.vs.slang")
 
     BEGIN_SHADER_RESOURCE_TABLE(RHIShaderResourceTable)
     USE_SHADER_RESOURCE(view, RHIShaderResourceReflection::ResourceType::DynamicUniformBuffer)

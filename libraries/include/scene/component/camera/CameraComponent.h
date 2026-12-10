@@ -33,7 +33,17 @@ public:
     // dispatch time, so swapping the main camera needs no rebinding.
     [[nodiscard]] static std::vector<std::unique_ptr<EventSubscription>> BindSceneInput(Scene &scene);
 
-    void UpdateRenderData();
+#pragma region Pose
+
+    // the camera's world pose, which its render proxy gets: the world position and the rotation from world to camera
+    // space. the node's local transform holds the pose relative to the parent node in the same convention: the parent's
+    // transform moves the position, and only the parent's rotation turns the view
+    [[nodiscard]] Transform GetWorldPose() const;
+
+    // places the camera at a world pose under its parent node, which keeps its transform
+    void SetWorldPose(const Vector3 &position, const Rotation &rotation);
+
+#pragma endregion
 
 #pragma region Attributes
 
@@ -51,6 +61,8 @@ public:
 #pragma region Component interfaces
 
     void OnAttach() override;
+
+    void OnDetach() override;
 
 #pragma endregion
 
@@ -83,7 +95,20 @@ protected:
 
     std::unique_ptr<RenderProxy> CreateRenderProxy() override;
 
+    void CollectAttributeUpdates(RenderProxy *proxy, bool transform_changed,
+                                 std::vector<std::function<void()>> &updates) override;
+
 private:
+    [[nodiscard]] Transform GetRenderTransform() const override
+    {
+        return GetWorldPose();
+    }
+
+    void MarkAttributeDirty();
+
     Attribute attribute_;
+
+    // the render proxy has not got attribute_ yet
+    uint32_t attribute_dirty_ : 1 = 0;
 };
 } // namespace sparkle

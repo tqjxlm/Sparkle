@@ -12,12 +12,15 @@ endfunction()
 
 # push compile options
 set(OLD_CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS}")
+set(OLD_CMAKE_C_FLAGS "${CMAKE_C_FLAGS}")
 
 # we do not want to see warnings from third party libraries
 if(MSVC)
     set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} /MP /Zc:preprocessor /W0")
+    set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} /MP /W0")
 else()
     set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -w")
+    set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -w")
 endif()
 
 # ------------------ built-in dependencies ------------------
@@ -122,22 +125,38 @@ else()
     target_compile_definitions(sparkle_thirdparty PUBLIC SPARKLE_ISPC_TEXCOMP=0)
 endif()
 
-# ------------------ tinyusdz ------------------
+# ------------------ lightusd ------------------
 
-if (CMAKE_CXX_SIMULATE_ID STREQUAL "MSVC")
-    set(TINYUSDZ_CXX_MP_FLAG OFF CACHE BOOL "Build with /MP flag enabled" FORCE)
-    set(TINYUSDZ_NO_WERROR ON)
+# only the core library and tydra are linked: no CLI, no OBJ/FBX import, no allocator override
+set(LIGHTUSD_BUILD_LUSDCAT OFF CACHE BOOL "Build the lusdcat CLI" FORCE)
+set(LIGHTUSD_WITH_USDOBJ OFF CACHE BOOL "Import OBJ layers using the C11 loader" FORCE)
+set(LIGHTUSD_WITH_ALLOCATOR OFF CACHE BOOL "Link an allocator into the core CLI tools" FORCE)
+
+# clang-cl keeps _HAS_EXCEPTIONS on under /EHs-c-, so lightusd's bundled nonstd::expected still compiles
+# its throw paths and fails; build lightusd with exceptions there, as sparkle is
+if(MSVC AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+    set(LIGHTUSD_CXX_EXCEPTIONS ON CACHE BOOL "Build lightusd with C++ exceptions" FORCE)
 endif()
+add_subdirectory(lightusd lightusd EXCLUDE_FROM_ALL)
+# lightusd's simd text scanner dispatches avx2 with __builtin_cpu_supports, which needs compiler-rt, and clang-cl
+# does not link it; use the scanner's scalar path there (identical output)
+if(MSVC AND CMAKE_C_COMPILER_ID STREQUAL "Clang")
+    target_compile_definitions(lightusd_core_c PRIVATE LIGHTUSD_DISABLE_SIMD)
+endif()
+# sparkle's Image.cpp already defines the stb_image_write symbols; keep lightusd's bundled copy internal
+target_compile_definitions(lightusd_preview_images PRIVATE STB_IMAGE_WRITE_STATIC)
+suppress_warnings(lightusd_core)
+suppress_warnings(lightusd_core_c)
+suppress_warnings(tydra)
 
-# the tinyexr v3 C implementation does not compile with clang-cl (__cpuid arity mismatch),
-# and tinyusdz's image loader only uses the v1 API anyway
-set(TINYUSDZ_USE_TINYEXR_V3 OFF CACHE BOOL "Use TinyEXR v3 API" FORCE)
+target_include_directories(sparkle_thirdparty SYSTEM PUBLIC "lightusd/src")
 
-add_subdirectory(tinyusdz tinyusdz)
+# lightusd headers must see the public definitions the libraries are built with
+target_compile_definitions(sparkle_thirdparty PUBLIC
+    $<TARGET_PROPERTY:lightusd_core,INTERFACE_COMPILE_DEFINITIONS>
+    $<TARGET_PROPERTY:tydra,INTERFACE_COMPILE_DEFINITIONS>)
 
-target_include_directories(sparkle_thirdparty SYSTEM PUBLIC "tinyusdz/src")
-
-target_link_libraries(sparkle_thirdparty PRIVATE tinyusdz::tinyusdz_static)
+target_link_libraries(sparkle_thirdparty PRIVATE lightusd_core tydra)
 
 # ------------------ vulkan ------------------
 
@@ -364,8 +383,8 @@ target_include_directories(sparkle_thirdparty SYSTEM PUBLIC
     tinygltf
     eigen
     volk
-    # tinyusdz's bundled fast_float: a second version alongside it would break the ODR
-    tinyusdz/src/external/fast_float/include
+    # lightusd's bundled fast_float: a second version alongside it would break the ODR
+    lightusd/src/external/fast_float/include
     json/single_include
     imgui
     imgui/backends
@@ -388,3 +407,4 @@ set(THIRD_PARTY_SOURCES ${THIRD_PARTY_SOURCES} PARENT_SCOPE)
 
 # pop the original compiler flags
 set(CMAKE_CXX_FLAGS "${OLD_CMAKE_CXX_FLAGS}")
+set(CMAKE_C_FLAGS "${OLD_CMAKE_C_FLAGS}")

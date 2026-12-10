@@ -258,23 +258,26 @@ void BindlessManager::UpdateFrameData(RHIContext *rhi)
 
             is_buffer_dirty_ = true;
         }
-        else if (const auto &material_to_update = scene_proxy_->GetNewMaterialProxiesThisFrame();
-                 !material_to_update.empty())
+        else
         {
-            // partial update
+            // partial update. a material is either new or updated, so one dispatch writes each id once
             std::vector<MaterialRenderProxy::MaterialRenderData> data_to_update;
             std::vector<uint32_t> id_to_update;
 
-            data_to_update.reserve(material_to_update.size());
-            id_to_update.reserve(material_to_update.size());
+            const auto append = [&data_to_update, &id_to_update](const auto &materials) {
+                for (const auto *material : materials)
+                {
+                    data_to_update.push_back(material->GetRenderData());
+                    id_to_update.push_back(material->GetRenderIndex());
+                }
+            };
+            append(scene_proxy_->GetNewMaterialProxiesThisFrame());
+            append(scene_proxy_->GetUpdatedMaterialProxiesThisFrame());
 
-            for (const auto *material : scene_proxy_->GetNewMaterialProxiesThisFrame())
+            if (!data_to_update.empty())
             {
-                data_to_update.push_back(material->GetRenderData());
-                id_to_update.push_back(material->GetRenderIndex());
+                material_parameter_buffer_->PartialUpdate(rhi, data_to_update, id_to_update);
             }
-
-            material_parameter_buffer_->PartialUpdate(rhi, data_to_update, id_to_update);
         }
     }
 }

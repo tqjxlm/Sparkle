@@ -305,6 +305,85 @@
         }
     },
     {
+        "name": "material_update",
+        "test_case": "material_update",
+        "description": "Turns the base color of the largest primitive's material red at runtime between two screenshots, on the forward pipeline, whose mesh passes bind the material's parameter buffer; the material's render proxy must hold the parameters set last once the render thread ran the frame's updates, and the evaluator requires the render to turn red.",
+        "app_args": ["--clear_screenshots", "true", "--pipeline", "forward"],
+        "scene_args": ["--scene", "{scene}"],
+        "evaluator": {
+            "script": "tests/scene/material_update_test.py",
+            "args": ["--framework", "{framework}", "--channel", "red"]
+        }
+    },
+    {
+        "name": "deferred_material_update",
+        "test_case": "material_update",
+        "description": "material_update on the deferred pipeline, whose G-buffer pass binds the material's parameter buffer.",
+        "app_args": ["--clear_screenshots", "true", "--pipeline", "deferred"],
+        "scene_args": ["--scene", "{scene}"],
+        "evaluator": {
+            "script": "tests/scene/material_update_test.py",
+            "args": ["--framework", "{framework}", "--channel", "red"]
+        }
+    },
+    {
+        "name": "gpu_material_update",
+        "test_case": "material_update",
+        "description": "material_update on the gpu pipeline, whose bindless material buffer takes the new parameters and whose accumulation and denoiser history restart.",
+        "app_args": ["--clear_screenshots", "true", "--pipeline", "gpu", "--max_spp", "4"],
+        "scene_args": ["--scene", "{scene}"],
+        "evaluator": {
+            "script": "tests/scene/material_update_test.py",
+            "args": ["--framework", "{framework}", "--channel", "red"]
+        }
+    },
+    {
+        "name": "cpu_material_update",
+        "test_case": "material_update",
+        "description": "material_update on the cpu pipeline, which reads the material's render proxy and restarts its accumulation, at one sample per pixel and a small resolution.",
+        "app_args": ["--clear_screenshots", "true", "--pipeline", "cpu", "--max_spp", "1", "--width", "320", "--height", "180"],
+        "scene_args": ["--scene", "{scene}"],
+        "evaluator": {
+            "script": "tests/scene/material_update_test.py",
+            "args": ["--framework", "{framework}", "--channel", "red"]
+        }
+    },
+    {
+        "name": "gpu_material_emission_update",
+        "test_case": "material_emission_update",
+        "description": "Turns the largest primitive's material black and green-emissive at runtime on the gpu pipeline, so next event estimation samples a new emitter and its emissive triangles rebuild; the material's render proxy must hold the parameters set last, and the evaluator requires the render to turn green.",
+        "app_args": ["--clear_screenshots", "true", "--pipeline", "gpu", "--max_spp", "4"],
+        "scene_args": ["--scene", "{scene}"],
+        "evaluator": {
+            "script": "tests/scene/material_update_test.py",
+            "args": ["--framework", "{framework}", "--channel", "green"]
+        }
+    },
+    {
+        "name": "mesh_sharing",
+        "test_case": "mesh_sharing",
+        "description": "Attaches primitives that share one mesh on the forward pipeline and asserts on the render thread that their render proxies share one mesh render resource, which outlives all but the last of them and is released with the last.",
+        "app_args": ["--pipeline", "forward"],
+        "scene_args": ["--scene", "{scene}"]
+    },
+    {
+        "name": "gpu_mesh_sharing",
+        "test_case": "mesh_sharing",
+        "description": "mesh_sharing on the gpu pipeline, where the shared mesh render resource also holds the one BLAS that every TLAS instance of the mesh references; the evaluator requires that the gpu pipeline ran.",
+        "app_args": ["--pipeline", "gpu", "--max_spp", "4"],
+        "scene_args": ["--scene", "{scene}"],
+        "evaluator": {
+            "script": "tests/rendering/effective_pipeline_test.py",
+            "args": ["--framework", "{framework}", "--pipeline", "Gpu"]
+        }
+    },
+    {
+        "name": "cpu_intersection_transform",
+        "test_case": "intersection_transform",
+        "description": "Attaches a triangle under a rotation and a non-uniform scale on the cpu pipeline and asserts on the render thread that a ray through the cpu BVH returns the world normal transformed by the inverse transpose and the world tangent transformed by the instance matrix.",
+        "app_args": ["--max_spp", "1", "--width", "320", "--height", "180"]
+    },
+    {
         "name": "usd_round_trip",
         "test_case": "usd_round_trip",
         "description": "Render, export to USD, reload and re-render; the evaluator FLIP-compares the two screenshots.",
@@ -332,6 +411,11 @@
         "name": "gltf_primitives",
         "test_case": "gltf_primitives",
         "description": "glTF primitive assembly: triangle fans and strips, non-indexed geometry, double-precision positions and the default material."
+    },
+    {
+        "name": "gltf_semantics",
+        "test_case": "gltf_semantics",
+        "description": "glTF scene semantics from .gltf and .glb: material factors, the y-up conversion, node hierarchies and matrices, and meshes shared across nodes."
     },
     {
         "name": "input_injection",
@@ -371,7 +455,7 @@
     {
         "name": "scene_replacement",
         "test_case": "scene_replacement",
-        "description": "The scene reloaded twice in one frame around a newly attached component, so the second load replaces it while the first still runs and render commands of the replaced components are queued, then a second scene destroyed while the render thread holds its proxies. The scene and the render thread must hold what the last load brought and nothing else, and the frame is FLIP-compared against the published ground truth.",
+        "description": "The scene reloaded twice in one frame around a newly attached component, so the second load replaces it while the first still runs and render commands of the replaced components are queued, then a scene of the test's own destroyed while the render thread holds its proxies and while another one shares its material, which must keep its own render proxy of the material and get its parameter change. The scene and the render thread must hold what the last load brought and nothing else, and the frame is FLIP-compared against the published ground truth.",
         "app_args": ["--clear_screenshots", "true", "--pipeline", "forward"],
         "scene_args": ["--scene", "{scene}"],
         "evaluator": {
@@ -383,7 +467,7 @@
     {
         "name": "render_thread_stop",
         "test_case": "render_thread_stop",
-        "description": "A sphere switches material in the last frame while the render thread still runs the frame before, so the task that removes the previous material from the render thread is queued when the render thread stops. The render thread must run it before it exits: the material, whose last reference that task holds, checks at its destruction that its render proxy was released, and the evaluator requires that check in the log after the verdict.",
+        "description": "A sphere switches material in the last frame while the render thread still runs the frame before, so the task that removes the previous material from the render thread is queued when the render thread stops. The render thread must run it before it exits: a check queued after it verifies that the render thread no longer holds the previous material's render proxy, and the evaluator requires that check in the log after the verdict.",
         "app_args": ["--pipeline", "forward"],
         "evaluator": {
             "script": "tests/application/shutdown_expectations_test.py",
@@ -391,9 +475,51 @@
         }
     },
     {
+        "name": "parent_move",
+        "test_case": "parent_move",
+        "description": "A sphere on a child node attaches under a moved parent and an anchor node, then the anchor moves; the sphere's world bounds and its render proxy's transform must follow every ancestor.",
+        "app_args": ["--pipeline", "forward"]
+    },
+    {
+        "name": "sphere_parent_scale",
+        "test_case": "sphere_parent_scale",
+        "description": "A sphere with its own scale attaches under a scaled parent, then the parent's scale changes; the sphere's world bounds and the radius its render proxy intersects must follow the parent's scale times its own.",
+        "app_args": ["--pipeline", "forward"]
+    },
+    {
+        "name": "camera_parent",
+        "test_case": "camera_parent",
+        "description": "An orbit camera attaches under a translated, rotated and scaled parent next to a reference camera at its world pose under the scene root; both must derive the same orbit, and their render proxies must see the same view, also after both orbit to the same posture.",
+        "app_args": ["--pipeline", "forward"]
+    },
+    {
+        "name": "scene_roles",
+        "test_case": "scene_roles",
+        "description": "A second camera, directional light and sky attach to the loaded scene, then the ones taking effect leave it, then every camera does and one attaches again; the scene and the render thread must agree on the camera, light and sky that take effect, falling back to the ones left, and a frame must render through the restored camera.",
+        "app_args": ["--pipeline", "forward"]
+    },
+    {
+        "name": "node_reattach",
+        "test_case": "node_reattach",
+        "description": "A sphere attaches under one node, detaches, attaches again under another node, then detaches and is destroyed; the scene must register the sphere and its material, and the render thread hold their render proxies at the sphere's parent, exactly while it is attached.",
+        "app_args": ["--pipeline", "forward"]
+    },
+    {
+        "name": "scene_removal_no_flush",
+        "test_case": "scene_removal_no_flush",
+        "description": "Many spheres are removed from the scene one by one and a second scene is cleaned up, all in one frame; a render task queued before the removals must not have run once they are done, so the main thread never waits for the render thread, and the render thread must then hold none of the removed spheres.",
+        "app_args": ["--pipeline", "forward"]
+    },
+    {
         "name": "dynamic_buffer_reuse",
         "test_case": "dynamic_buffer_reuse",
         "description": "Staged buffer uploads, dynamic suballocation capacity, reuse, and adjacent free-range coalescing."
+    },
+    {
+        "name": "shader_binding_manifest",
+        "test_case": "shader_binding_manifest",
+        "description": "A compute dispatch through bindings taken from the shader's binding manifest: gaps in a set's binding numbers, an empty set, and inactive bindings for a resource the compiler removed and one the shader lacks.",
+        "app_args": ["--validation", "true"]
     },
     {
         "name": "vulkan_image_subresources",

@@ -159,6 +159,8 @@ void InputManager::Reset()
     primary_pressing_ = false;
     has_pointer_position_ = false;
     pointer_position_ = Vector2::Zero();
+    last_click_timer_.reset();
+    double_click_cooldown_.reset();
     touch_ = TouchState{};
     ui_touch_ = UiTouchEmulation{};
 }
@@ -192,17 +194,24 @@ void InputManager::CancelScenePointer()
 
 void InputManager::HandleClick()
 {
-    if (double_click_timer_.ElapsedMilliSecond() < DoubleClickThresholdMS)
+    if (double_click_cooldown_)
     {
-        if (double_click_cooldown_.ElapsedMilliSecond() > DoubleClickCooldownMS)
+        if (double_click_cooldown_->ElapsedMilliSecond() <= DoubleClickCooldownMS)
         {
-            scene_double_tap_event_.Trigger(1);
-
-            double_click_cooldown_.Reset();
+            return;
         }
+        double_click_cooldown_.reset();
     }
 
-    double_click_timer_.Reset();
+    if (last_click_timer_ && last_click_timer_->ElapsedMilliSecond() < DoubleClickThresholdMS)
+    {
+        scene_double_tap_event_.Trigger(1);
+        double_click_cooldown_.emplace();
+        last_click_timer_.reset();
+        return;
+    }
+
+    last_click_timer_.emplace();
 }
 
 void InputManager::Process(const PointerEvent &event)

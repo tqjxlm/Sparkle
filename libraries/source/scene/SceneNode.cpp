@@ -3,7 +3,6 @@
 #include "core/Container.h"
 #include "core/Logger.h"
 #include "core/ThreadManager.h"
-#include "core/task/TaskManager.h"
 #include "scene/Scene.h"
 #include "scene/component/Component.h"
 
@@ -28,9 +27,12 @@ void SceneNode::Tick()
     }
 }
 
-void SceneNode::UpdateDirtyTransform()
+const Transform &SceneNode::GetTransform() const
 {
-    transform_dirty_ = false;
+    if (!transform_dirty_)
+    {
+        return world_transform_;
+    }
 
     if (parent_)
     {
@@ -43,15 +45,61 @@ void SceneNode::UpdateDirtyTransform()
         world_transform_ = local_transform_;
     }
 
-    for (auto &component : components_)
+    transform_dirty_ = false;
+
+    return world_transform_;
+}
+
+void SceneNode::PropagateTransformChange()
+{
+    if (!transform_changed_ && !descendant_changed_)
     {
-        component->OnTransformChange();
+        return;
+    }
+
+    if (transform_changed_)
+    {
+        transform_changed_ = false;
+
+        for (auto &component : components_)
+        {
+            component->OnTransformChange();
+        }
+    }
+
+    descendant_changed_ = false;
+
+    for (auto &child : children_)
+    {
+        child->PropagateTransformChange();
     }
 }
 
 void SceneNode::MarkTransformDirty()
 {
+    MarkSubtreeTransformDirty();
+
+    for (auto *ancestor = parent_; ancestor && !ancestor->descendant_changed_; ancestor = ancestor->parent_)
+    {
+        ancestor->descendant_changed_ = true;
+    }
+}
+
+void SceneNode::MarkSubtreeTransformDirty()
+{
+    // the descendants of a node that is both dirty and changed are both too
+    if (transform_dirty_ && transform_changed_)
+    {
+        return;
+    }
+
     transform_dirty_ = true;
+    transform_changed_ = true;
+
+    for (auto &child : children_)
+    {
+        child->MarkSubtreeTransformDirty();
+    }
 }
 
 void SceneNode::AddChild(const std::shared_ptr<SceneNode> &child)
@@ -69,6 +117,9 @@ void SceneNode::AddChild(const std::shared_ptr<SceneNode> &child)
     child->parent_ = this;
     children_.push_back(child);
 
+    // the world transforms of the subtree follow its new parent
+    child->MarkTransformDirty();
+
     if (IsInScene())
     {
         child->OnAttachToScene();
@@ -79,8 +130,10 @@ void SceneNode::RemoveChild(SceneNode *child)
 {
     ASSERT_F(ThreadManager::IsInMainThread(), "Scene management should only happen in main thread");
 
-    // the render commands queued so far capture the components destroyed with the child
-    TaskManager::FlushRenderThread();
+    if (IsInScene())
+    {
+        child->OnDetachFromScene();
+    }
 
     auto index_to_remove = child->sibling_index_;
     child->sibling_index_ = UINT_MAX;
@@ -109,6 +162,21 @@ void SceneNode::OnAttachToScene()
     for (auto &child : children_)
     {
         child->OnAttachToScene();
+    }
+}
+
+void SceneNode::OnDetachFromScene()
+{
+    ASSERT(IsInScene());
+
+    for (auto &child : children_)
+    {
+        child->OnDetachFromScene();
+    }
+
+    for (auto &component : components_)
+    {
+        component->OnDetach();
     }
 }
 } // namespace sparkle

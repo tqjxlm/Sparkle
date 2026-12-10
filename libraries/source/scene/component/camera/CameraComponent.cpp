@@ -2,9 +2,7 @@
 
 #include "application/InputManager.h"
 #include "core/Logger.h"
-#include "core/task/TaskManager.h"
 #include "renderer/proxy/CameraRenderProxy.h"
-#include "renderer/proxy/SceneRenderProxy.h"
 #include "scene/Scene.h"
 
 namespace sparkle
@@ -87,12 +85,46 @@ std::vector<std::unique_ptr<EventSubscription>> CameraComponent::BindSceneInput(
     return subscriptions;
 }
 
+Transform CameraComponent::GetWorldPose() const
+{
+    const auto &local = GetLocalTransform();
+    const auto *parent = node_->GetParent();
+    if (!parent)
+    {
+        return local;
+    }
+
+    const auto &parent_transform = parent->GetTransform();
+
+    // the world-to-camera rotation undoes the parent's rotation before the local one. under a parent without a
+    // transform both products are exact, so the pose's matrix is the local one bit for bit
+    TransformData pose = TransformData::Identity();
+    pose.linear() =
+        local.GetMatrix().topLeftCorner<3, 3>() * parent_transform.GetRotation().conjugate().toRotationMatrix();
+    pose.translation() = parent_transform.TransformPoint(local.GetTranslation());
+
+    return Transform(pose, pose.inverse(Eigen::TransformTraits::Affine));
+}
+
+void CameraComponent::SetWorldPose(const Vector3 &position, const Rotation &rotation)
+{
+    const auto *parent = node_->GetParent();
+    if (!parent)
+    {
+        node_->SetTransform(position, rotation);
+        return;
+    }
+
+    const auto &parent_transform = parent->GetTransform();
+    node_->SetTransform(parent_transform.GetInvTransformData() * position, rotation * parent_transform.GetRotation());
+}
+
 void CameraComponent::SetExposure(float exposure)
 {
     // TODO(tqjxlm): exposure as in photography terminology
     attribute_.exposure = exposure;
 
-    UpdateRenderData();
+    MarkAttributeDirty();
 }
 
 void CameraComponent::SetAperture(float aperture)
@@ -105,7 +137,7 @@ void CameraComponent::SetAperture(float aperture)
 
     attribute_.aperture = new_aperture;
 
-    UpdateRenderData();
+    MarkAttributeDirty();
 }
 
 void CameraComponent::SetFocusDistance(float focus_distance)
@@ -113,7 +145,7 @@ void CameraComponent::SetFocusDistance(float focus_distance)
     // assume fixed focal length
     attribute_.focus_distance = focus_distance;
 
-    UpdateRenderData();
+    MarkAttributeDirty();
 }
 
 // translate physical attributes to render attributes
@@ -132,8 +164,7 @@ std::unique_ptr<RenderProxy> CameraComponent::CreateRenderProxy()
     auto proxy = std::make_unique<CameraRenderProxy>();
 
     proxy->UpdateAttribute(CalculateRenderAttribute(attribute_));
-
-    node_->GetScene()->GetRenderProxy()->SetCamera(proxy.get());
+    attribute_dirty_ = false;
 
     return proxy;
 }
@@ -142,19 +173,36 @@ void CameraComponent::OnAttach()
 {
     Component::OnAttach();
 
-    node_->GetScene()->SetMainCamera(this);
+    RecreateRenderProxy();
 
-    TaskManager::RunInRenderThread([this]() { RecreateRenderProxy(); });
+    node_->GetScene()->AddCamera(this);
 }
 
-void CameraComponent::UpdateRenderData()
+void CameraComponent::OnDetach()
 {
-    auto render_attrib = CalculateRenderAttribute(attribute_);
+    node_->GetScene()->RemoveCamera(this);
 
-    if (GetRenderProxy())
+    RenderableComponent::OnDetach();
+}
+
+void CameraComponent::MarkAttributeDirty()
+{
+    attribute_dirty_ = true;
+
+    MarkRenderStateDirty();
+}
+
+void CameraComponent::CollectAttributeUpdates(RenderProxy *proxy, bool transform_changed,
+                                              std::vector<std::function<void()>> &updates)
+{
+    RenderableComponent::CollectAttributeUpdates(proxy, transform_changed, updates);
+
+    if (attribute_dirty_)
     {
-        TaskManager::RunInRenderThread(
-            [this, render_attrib]() { GetRenderProxy()->As<CameraRenderProxy>()->UpdateAttribute(render_attrib); });
+        attribute_dirty_ = false;
+        updates.emplace_back(
+            [camera_proxy = static_cast<CameraRenderProxy *>(proxy),
+             attribute = CalculateRenderAttribute(attribute_)]() { camera_proxy->UpdateAttribute(attribute); });
     }
 }
 

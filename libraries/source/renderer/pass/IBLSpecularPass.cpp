@@ -11,8 +11,7 @@ namespace sparkle
 {
 class IBLSpecularMapComputeShader : public RHIShaderInfo
 {
-    REGISTGER_SHADER(IBLSpecularMapComputeShader, RHIShaderStage::Compute, "shaders/screen/ibl_specular.cs.slang",
-                     "shader_main")
+    REGISTGER_SHADER(IBLSpecularMapComputeShader, RHIShaderStage::Compute, "shaders/screen/ibl_specular.cs.slang")
 
     BEGIN_SHADER_RESOURCE_TABLE(RHIShaderResourceTable)
 

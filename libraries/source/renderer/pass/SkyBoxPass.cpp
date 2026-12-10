@@ -12,7 +12,7 @@ namespace sparkle
 {
 class SkyBoxVertexShader : public RHIShaderInfo
 {
-    REGISTGER_SHADER(SkyBoxVertexShader, RHIShaderStage::Vertex, "shaders/standard/sky_box.vs.slang", "shader_main")
+    REGISTGER_SHADER(SkyBoxVertexShader, RHIShaderStage::Vertex, "shaders/standard/sky_box.vs.slang")
 
     BEGIN_SHADER_RESOURCE_TABLE(RHIShaderResourceTable)
 
@@ -29,7 +29,7 @@ class SkyBoxVertexShader : public RHIShaderInfo
 
 class SkyBoxPixelShader : public RHIShaderInfo
 {
-    REGISTGER_SHADER(SkyBoxPixelShader, RHIShaderStage::Pixel, "shaders/standard/sky_box.ps.slang", "shader_main")
+    REGISTGER_SHADER(SkyBoxPixelShader, RHIShaderStage::Pixel, "shaders/standard/sky_box.ps.slang")
 
     BEGIN_SHADER_RESOURCE_TABLE(RHIShaderResourceTable)
 

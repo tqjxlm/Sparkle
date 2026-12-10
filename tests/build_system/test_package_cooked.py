@@ -30,6 +30,7 @@ class PackageCookedTest(unittest.TestCase):
         with zipfile.ZipFile(self.package, "w") as zip_file:
             zip_file.writestr("build/sparkle", "binary")
             zip_file.writestr(prefix + "shaders/forward.spv", "bytecode")
+            zip_file.writestr(prefix + "shaders/forward.spv.json", "{}")
             zip_file.writestr(prefix + "config/cook_list.json", "{}")
             zip_file.writestr(prefix + "models/stale.bin", "raw")
             for name in extra_entries:
@@ -82,6 +83,7 @@ class PackageCookedTest(unittest.TestCase):
         package_cooked.package_cooked(self.package, "glfw", self.image, TARGET)
 
         self.assertIn("build/packed/shaders/forward.spv", self.entries())
+        self.assertIn("build/packed/shaders/forward.spv.json", self.entries())
         self.assertIn("build/sparkle", self.entries())
 
     def test_rejects_an_image_declared_for_another_target(self):

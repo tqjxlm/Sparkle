@@ -34,6 +34,7 @@ jobs:
               - 'frameworks/**'
               - 'shaders/**'
               - 'thirdparty/**'
+              - 'tools/**'
               - 'build_system/**'
               - 'resources/**'
               - 'dev/**'
@@ -1405,8 +1406,31 @@ jobs:
 
   ci:
     if: always()
-    needs: [changes, format, tidy, build-macos-macos-debug, build-macos-macos-release, build-macos-ios-debug, build-macos-ios-release, build-macos-ios-simulator-release, build-macos-glfw-release, build-windows-glfw-debug, build-windows-glfw-release, build-ubuntu-glfw-debug, build-ubuntu-glfw-release, build-ubuntu-android-debug, build-ubuntu-android-release, build-ubuntu-android-x86_64-release, cook, cook-bc, release-macos-macos, test-macos-macos, release-macos-ios, release-macos-ios-simulator, test-macos-ios-simulator, release-macos-glfw, test-macos-glfw, release-windows-glfw, test-windows-glfw, release-ubuntu-glfw, test-ubuntu-glfw-1, test-ubuntu-glfw-2, test-ubuntu-glfw-3, test-ubuntu-glfw-4, release-ubuntu-android, release-ubuntu-android-x86_64, test-ubuntu-android-x86_64, github-release]
+    needs: [changes, format, tidy, build-macos-macos-release, build-macos-ios-release, build-macos-ios-simulator-release, build-macos-glfw-release, build-windows-glfw-release, build-ubuntu-glfw-release, build-ubuntu-android-release, build-ubuntu-android-x86_64-release, cook, cook-bc, release-macos-macos, test-macos-macos, release-macos-ios, release-macos-ios-simulator, test-macos-ios-simulator, release-macos-glfw, test-macos-glfw, release-windows-glfw, test-windows-glfw, release-ubuntu-glfw, test-ubuntu-glfw-1, test-ubuntu-glfw-2, test-ubuntu-glfw-3, test-ubuntu-glfw-4, release-ubuntu-android, release-ubuntu-android-x86_64, test-ubuntu-android-x86_64, build-macos-macos-debug, build-macos-ios-debug, build-windows-glfw-debug, build-ubuntu-glfw-debug, build-ubuntu-android-debug, github-release]
     runs-on: ubuntu-latest
     steps:
-      - run: exit 1
-        if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+      - name: Check that every job the run had to execute succeeded
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          CODE: ${{ needs.changes.outputs.code }}
+          TAG: ${{ github.ref_type == 'tag' }}
+        run: |
+          required="changes format"
+          if [ "$CODE" = true ]; then
+            required="$required tidy build-macos-macos-release build-macos-ios-release build-macos-ios-simulator-release build-macos-glfw-release build-windows-glfw-release build-ubuntu-glfw-release build-ubuntu-android-release build-ubuntu-android-x86_64-release cook cook-bc release-macos-macos test-macos-macos release-macos-ios release-macos-ios-simulator test-macos-ios-simulator release-macos-glfw test-macos-glfw release-windows-glfw test-windows-glfw release-ubuntu-glfw test-ubuntu-glfw-1 test-ubuntu-glfw-2 test-ubuntu-glfw-3 test-ubuntu-glfw-4 release-ubuntu-android release-ubuntu-android-x86_64 test-ubuntu-android-x86_64"
+            if [ "$TAG" != true ]; then
+              required="$required build-macos-macos-debug build-macos-ios-debug build-windows-glfw-debug build-ubuntu-glfw-debug build-ubuntu-android-debug"
+            fi
+          fi
+          if [ "$TAG" = true ]; then
+            required="$required github-release"
+          fi
+          failed=0
+          for job in $required; do
+            result=$(jq -r --arg job "$job" '.[$job].result' <<< "$NEEDS")
+            if [ "$result" != success ]; then
+              echo "::error::$job: $result"
+              failed=1
+            fi
+          done
+          exit $failed

@@ -161,6 +161,17 @@ class CiPipelineTest(unittest.TestCase):
             if job_id != "ci":
                 self.assertIn(job_id, JOBS["ci"])
 
+    def test_gate_requires_every_job_exactly_once(self):
+        generated_ids = [job_id for job_id in JOBS if job_id != "ci"]
+        debug_ids = [ci_matrix.slug("build", product, "Debug") for product in ci_matrix.PRODUCTS
+                     if "Debug" in product.get("build_types", ("Debug", "Release"))]
+        required = ci_matrix.gate_requirements(generated_ids, debug_ids)
+        listed = [job_id for ids in required.values() for job_id in ids]
+        self.assertCountEqual(listed, ["changes", "format", "tidy"] + generated_ids)
+        self.assertEqual(required["tag_ids"], ["github-release"])
+        for ids in required.values():
+            self.assertIn(" ".join(ids), JOBS["ci"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -4,8 +4,6 @@
 
 #include "rhi/VulkanRHI.h"
 
-#include <spirv_reflect.h>
-
 namespace sparkle
 {
 inline VkShaderStageFlagBits GetShaderStage(RHIShaderStage type)
@@ -36,8 +34,6 @@ public:
     ~VulkanShader() override
     {
         ReleaseShaderModule();
-
-        spvReflectDestroyShaderModule(&reflection_module_);
     }
 
     [[nodiscard]] VkShaderModule GetShaderModule() const
@@ -48,11 +44,8 @@ public:
 
     [[nodiscard]] const char *GetEntryPointName() const
     {
-        ASSERT(IsValid());
-        return reflection_module_.entry_point_name;
+        return GetManifest().entry_point.c_str();
     }
-
-    void SetupShaderReflection(RHIShaderResourceTable *shader_resource_table) const;
 
 private:
     void LoadShaderModule(const char *file_path);
@@ -60,9 +53,6 @@ private:
     void ReleaseShaderModule();
 
     VkShaderModule shader_module_;
-
-    SpvReflectShaderModule reflection_module_;
-    std::vector<SpvReflectDescriptorSet *> reflection_sets_;
 };
 
 } // namespace sparkle

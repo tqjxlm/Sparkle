@@ -11,13 +11,22 @@
 #include "scene/component/primitive/MeshPrimitive.h"
 #include "scene/material/Material.h"
 
+#include <array>
 #include <cctype>
-#include <core/model-scope.hh>
+#include <cstdint>
+#include <filesystem>
 #include <format>
-#include <optional>
-#include <tinyusdz.hh>
+#include <initializer_list>
+#include <layer/layer.hh>
+#include <map>
+#include <span>
+#include <sstream>
+#include <string_view>
 #include <unordered_map>
-#include <usda-writer.hh>
+#include <unordered_set>
+#include <writer/usda-writer.hh>
+#include <writer/usdc-writer.hh>
+#include <writer/usdz-writer.hh>
 
 namespace sparkle
 {
@@ -51,24 +60,24 @@ std::string MakeValidPrimName(const std::string &name)
     return valid_name;
 }
 
-tinyusdz::value::matrix4d MatrixCast(const Mat4x4 &eigen_matrix)
+lightusd::Value MatrixCast(const Mat4x4 &eigen_matrix)
 {
-    tinyusdz::value::matrix4d usd_matrix;
+    std::array<double, 16> usd_matrix{};
     for (auto i = 0; i < 4; i++)
     {
         for (auto j = 0; j < 4; j++)
         {
             // the inverse of USDLoader::MatrixCast
-            usd_matrix.m[i][j] = static_cast<double>(eigen_matrix(j, i));
+            usd_matrix[static_cast<size_t>(i) * 4 + static_cast<size_t>(j)] = static_cast<double>(eigen_matrix(j, i));
         }
     }
 
-    return usd_matrix;
+    return lightusd::Value::MakeMatrix4d(usd_matrix.data());
 }
 
-tinyusdz::value::color3f ColorCast(const Vector3 &v)
+lightusd::Value ColorCast(const Vector3 &v)
 {
-    return {v.x(), v.y(), v.z()};
+    return lightusd::Value::MakeColor3f(v.x(), v.y(), v.z());
 }
 
 struct ExportContext
@@ -76,13 +85,20 @@ struct ExportContext
     // parent directory of the output file. all relative asset references are resolved against it.
     Path output_dir;
 
-    // material pointer -> authored prim name under the material root
-    std::unordered_map<Material *, std::string> material_prim_names;
+    // .usdz output: assets go into the package, keyed by their relative path, instead of beside the file
+    bool package = false;
+    std::map<std::string, std::vector<uint8_t>> package_assets;
+
+    lightusd::Layer layer;
+
+    // prim path -> names of its authored children
+    std::unordered_map<std::string, std::unordered_set<std::string>> child_names;
+
+    // material pointer -> authored prim path
+    std::unordered_map<Material *, std::string> material_prim_paths;
 
     // texture pointer -> file path relative to output_dir
     std::unordered_map<const Image2D *, std::string> exported_textures;
-
-    tinyusdz::Prim material_root{tinyusdz::Scope()};
 
     unsigned num_meshes = 0;
     unsigned num_textures = 0;
@@ -90,7 +106,98 @@ struct ExportContext
     bool success = true;
 };
 
-// writes the texture image beside the output file and returns its path relative to output_dir.
+// returns a path under parent_path whose name is not taken by a sibling
+std::string MakeChildPath(ExportContext &ctx, const std::string &parent_path, const std::string &name)
+{
+    auto &siblings = ctx.child_names[parent_path];
+
+    std::string unique_name = name;
+    for (unsigned suffix = 1; siblings.contains(unique_name); suffix++)
+    {
+        unique_name = std::format("{}_{}", name, suffix);
+    }
+    siblings.insert(unique_name);
+
+    return parent_path + "/" + unique_name;
+}
+
+// defines a prim and returns it for authoring. the returned spec is only valid until the next prim is defined:
+// the layer stores prims contiguously.
+lightusd::PrimSpec *DefinePrim(ExportContext &ctx, const std::string &path, const char *type_name)
+{
+    const auto index = ctx.layer.define_prim_at_path(path, type_name);
+    if (index == UINT32_MAX)
+    {
+        Log(Error, "USDExporter: failed to define prim {}", path);
+        ctx.success = false;
+        return nullptr;
+    }
+
+    return ctx.layer.prim_mutable(index);
+}
+
+void SetAttribute(lightusd::PrimSpec &prim, const std::string &name, lightusd::Value value, const char *type_name,
+                  bool uniform = false)
+{
+    prim.upsert_property(name, std::move(value), uniform ? lightusd::PropSlot::kFlagUniform : 0);
+    prim.set_property_type_name(name, type_name);
+}
+
+// authors an attribute without a value, e.g. a shader output
+void DeclareAttribute(lightusd::PrimSpec &prim, const std::string &name, lightusd::TypeId type, const char *type_name)
+{
+    const auto name_id = lightusd::GetPropNameTable().intern(name);
+    if (!prim.property(name_id))
+    {
+        prim.add_property_slot(name_id, type, 0);
+    }
+    prim.set_property_type_name(name, type_name);
+}
+
+void ConnectAttribute(lightusd::PrimSpec &prim, const std::string &name, lightusd::TypeId type, const char *type_name,
+                      const std::string &target)
+{
+    DeclareAttribute(prim, name, type, type_name);
+    prim.set_connection_targets(name, {lightusd::Path(target)});
+
+    auto &edit = prim.ensure_connection_edit(name);
+    edit = lightusd::ArcListOp();
+    edit.authored = true;
+    edit.is_explicit = true;
+}
+
+void SetInterpolation(lightusd::PrimSpec &prim, const std::string &name, const char *interpolation)
+{
+    auto &meta = prim.ensure_property_meta(name);
+    meta.interpolation = interpolation;
+    meta.authored |= lightusd::PropMeta::kInterpolation;
+}
+
+void SetDisplayName(lightusd::PrimSpec &prim, const std::string &name)
+{
+    prim.meta().displayName() = name;
+    prim.meta().setDisplayNameAuthored();
+}
+
+// writes an asset file at relative_path: beside the output file, or into the package
+bool WriteAsset(ExportContext &ctx, const std::string &relative_path, std::span<const char> data)
+{
+    if (ctx.package)
+    {
+        ctx.package_assets[relative_path].assign(data.begin(), data.end());
+        return true;
+    }
+
+    const Path file_path(ctx.output_dir.path / relative_path, ctx.output_dir.type);
+    if (FileManager::GetNativeFileManager()->Write(file_path, data.data(), data.size()).empty())
+    {
+        Log(Error, "USDExporter: failed to write {}", file_path.path.string());
+        return false;
+    }
+    return true;
+}
+
+// writes the texture image as an asset and returns its path relative to output_dir.
 std::string ExportTexture(ExportContext &ctx, const Image2D &image)
 {
     if (auto it = ctx.exported_textures.find(&image); it != ctx.exported_textures.end())
@@ -108,10 +215,10 @@ std::string ExportTexture(ExportContext &ctx, const Image2D &image)
 
     std::string relative_path = std::string(TextureDirName) + "/" + file_name;
 
-    Path file_path(ctx.output_dir.path / relative_path, ctx.output_dir.type);
-    if (!image.WriteToFile(file_path))
+    const auto data = image.Encode();
+    if (data.empty() || !WriteAsset(ctx, relative_path, data))
     {
-        Log(Error, "USDExporter: failed to write texture {}", file_path.path.string());
+        Log(Error, "USDExporter: failed to export texture {}", relative_path);
         ctx.success = false;
     }
 
@@ -120,47 +227,45 @@ std::string ExportTexture(ExportContext &ctx, const Image2D &image)
     return relative_path;
 }
 
-// authors a UsdUVTexture shader prim that reads primvars:st through a UsdPrimvarReader_float2.
-// returns the texture prim path for connection.
 // output channels of a UsdUVTexture shader. metallic-roughness textures follow the glTF
 // packing the loaders and shaders assume: G is roughness, B is metallic
 constexpr const char *TextureOutputRgb = "outputs:rgb";
 constexpr const char *TextureOutputRoughness = "outputs:g";
 constexpr const char *TextureOutputMetallic = "outputs:b";
 
-// connects one UsdPreviewSurface input to a channel of a texture shader's output
-template <typename Input> void ConnectTexture(Input &input, const tinyusdz::Path &texture_path, const char *channel)
-{
-    input.set_connection(tinyusdz::Path(texture_path.prim_part(), channel));
-}
-
-tinyusdz::Path AddTextureShader(ExportContext &ctx, tinyusdz::Prim &material_prim, const std::string &material_path,
-                                const std::string &shader_name, const Image2D &image)
+// authors a UsdUVTexture shader prim that reads primvars:st through the material's UsdPrimvarReader_float2.
+// returns the texture prim path for connection.
+std::string AddTextureShader(ExportContext &ctx, const std::string &material_path, const std::string &shader_name,
+                             const Image2D &image, std::initializer_list<const char *> outputs)
 {
     const std::string texture_file = ExportTexture(ctx, image);
+    const std::string texture_path = material_path + "/" + shader_name;
 
-    tinyusdz::Shader shader;
-    shader.name = shader_name;
-    shader.info_id = tinyusdz::kUsdUVTexture;
-
-    tinyusdz::UsdUVTexture texture;
-    texture.file = tinyusdz::value::AssetPath(texture_file);
-    texture.sourceColorSpace = IsSRGBFormat(image.GetFormat()) ? tinyusdz::UsdUVTexture::SourceColorSpace::SRGB
-                                                               : tinyusdz::UsdUVTexture::SourceColorSpace::Raw;
-    texture.wrapS = tinyusdz::UsdUVTexture::Wrap::Repeat;
-    texture.wrapT = tinyusdz::UsdUVTexture::Wrap::Repeat;
-    texture.st.set_connection(tinyusdz::Path(material_path + "/st_reader", "outputs:result"));
-    texture.outputsRGB.set_authored(true);
-
-    shader.value = std::move(texture);
-
-    tinyusdz::Path texture_path(material_path + "/" + shader_name, "");
-
-    std::string err;
-    if (!material_prim.add_child(tinyusdz::Prim(shader), false, &err))
+    auto *shader = DefinePrim(ctx, texture_path, "Shader");
+    if (!shader)
     {
-        Log(Error, "USDExporter: failed to add texture shader {}: {}", shader_name, err);
-        ctx.success = false;
+        return texture_path;
+    }
+
+    SetAttribute(*shader, "info:id", lightusd::Value::MakeToken("UsdUVTexture"), "token", true);
+    SetAttribute(*shader, "inputs:file", lightusd::Value::MakeAssetPath(texture_file), "asset");
+    SetAttribute(*shader, "inputs:sourceColorSpace",
+                 lightusd::Value::MakeToken(IsSRGBFormat(image.GetFormat()) ? "sRGB" : "raw"), "token");
+    SetAttribute(*shader, "inputs:wrapS", lightusd::Value::MakeToken("repeat"), "token");
+    SetAttribute(*shader, "inputs:wrapT", lightusd::Value::MakeToken("repeat"), "token");
+    ConnectAttribute(*shader, "inputs:st", lightusd::TypeId::Float2, "float2",
+                     material_path + "/st_reader.outputs:result");
+
+    for (const auto *output : outputs)
+    {
+        if (std::string_view(output) == TextureOutputRgb)
+        {
+            DeclareAttribute(*shader, output, lightusd::TypeId::Float3, "float3");
+        }
+        else
+        {
+            DeclareAttribute(*shader, output, lightusd::TypeId::Float, "float");
+        }
     }
 
     return texture_path;
@@ -170,363 +275,388 @@ tinyusdz::Path AddTextureShader(ExportContext &ctx, tinyusdz::Prim &material_pri
 // returns the material prim path for binding.
 std::string ExportMaterial(ExportContext &ctx, Material *material)
 {
-    if (auto it = ctx.material_prim_names.find(material); it != ctx.material_prim_names.end())
+    if (auto it = ctx.material_prim_paths.find(material); it != ctx.material_prim_paths.end())
     {
-        return std::string("/") + MaterialRootPrimName + "/" + it->second;
+        return it->second;
+    }
+
+    const std::string material_root_path = std::string("/") + MaterialRootPrimName;
+    if (ctx.material_prim_paths.empty())
+    {
+        DefinePrim(ctx, material_root_path, "Scope");
     }
 
     const MaterialResource &resource = material->GetRawMaterial();
 
-    std::string prim_name = MakeValidPrimName(resource.name);
     // materials may share a display name. suffix with an index to keep prim paths unique.
-    prim_name = std::format("{}_{}", prim_name, ctx.material_prim_names.size());
+    const std::string material_path =
+        MakeChildPath(ctx, material_root_path,
+                      std::format("{}_{}", MakeValidPrimName(resource.name), ctx.material_prim_paths.size()));
+    ctx.material_prim_paths.emplace(material, material_path);
 
-    const std::string material_path = std::string("/") + MaterialRootPrimName + "/" + prim_name;
+    const std::string surface_path = material_path + "/surface";
 
-    tinyusdz::Material usd_material;
-    usd_material.name = prim_name;
-    usd_material.metas().set_displayName(resource.name);
-    usd_material.surface.set(tinyusdz::Path(material_path + "/surface", "outputs:surface"));
-
-    tinyusdz::Prim material_prim(usd_material);
+    if (auto *usd_material = DefinePrim(ctx, material_path, "Material"))
+    {
+        SetDisplayName(*usd_material, resource.name);
+        ConnectAttribute(*usd_material, "outputs:surface", lightusd::TypeId::Token, "token",
+                         surface_path + ".outputs:surface");
+    }
 
     // uv reader shared by all textures of this material
+    if (auto *reader = DefinePrim(ctx, material_path + "/st_reader", "Shader"))
     {
-        tinyusdz::Shader reader_shader;
-        reader_shader.name = "st_reader";
-        reader_shader.info_id = tinyusdz::kUsdPrimvarReader_float2;
-
-        tinyusdz::UsdPrimvarReader_float2 reader;
-        reader.varname = std::string("st");
-        reader.result.set_authored(true);
-
-        reader_shader.value = std::move(reader);
-
-        std::string err;
-        if (!material_prim.add_child(tinyusdz::Prim(reader_shader), false, &err))
-        {
-            Log(Error, "USDExporter: failed to add primvar reader: {}", err);
-            ctx.success = false;
-        }
+        SetAttribute(*reader, "info:id", lightusd::Value::MakeToken("UsdPrimvarReader_float2"), "token", true);
+        SetAttribute(*reader, "inputs:varname", lightusd::Value(std::string("st")), "string");
+        DeclareAttribute(*reader, "outputs:result", lightusd::TypeId::Float2, "float2");
     }
 
-    tinyusdz::UsdPreviewSurface surface;
-    surface.outputsSurface.set_authored(true);
-    surface.useSpecularWorkflow = 0;
-
+    std::string base_color_texture;
     if (resource.base_color_texture)
     {
-        auto texture_path =
-            AddTextureShader(ctx, material_prim, material_path, "base_color_tex", *resource.base_color_texture);
-        ConnectTexture(surface.diffuseColor, texture_path, TextureOutputRgb);
-    }
-    else
-    {
-        surface.diffuseColor = ColorCast(resource.base_color);
+        base_color_texture =
+            AddTextureShader(ctx, material_path, "base_color_tex", *resource.base_color_texture, {TextureOutputRgb});
     }
 
+    std::string emissive_texture;
     if (resource.emissive_texture)
     {
-        auto texture_path =
-            AddTextureShader(ctx, material_prim, material_path, "emissive_tex", *resource.emissive_texture);
-        ConnectTexture(surface.emissiveColor, texture_path, TextureOutputRgb);
-    }
-    else
-    {
-        surface.emissiveColor = ColorCast(resource.emissive_color);
+        emissive_texture =
+            AddTextureShader(ctx, material_path, "emissive_tex", *resource.emissive_texture, {TextureOutputRgb});
     }
 
+    std::string normal_texture;
     if (resource.normal_texture)
     {
-        auto texture_path = AddTextureShader(ctx, material_prim, material_path, "normal_tex", *resource.normal_texture);
-        ConnectTexture(surface.normal, texture_path, TextureOutputRgb);
+        normal_texture =
+            AddTextureShader(ctx, material_path, "normal_tex", *resource.normal_texture, {TextureOutputRgb});
     }
 
+    // metallic and roughness share one texture, read from different channels
+    std::string metallic_roughness_texture;
     if (resource.metallic_roughness_texture)
     {
-        // metallic and roughness share one texture, read from different channels
-        auto texture_path = AddTextureShader(ctx, material_prim, material_path, "metallic_roughness_tex",
-                                             *resource.metallic_roughness_texture);
-        ConnectTexture(surface.metallic, texture_path, TextureOutputMetallic);
-        ConnectTexture(surface.roughness, texture_path, TextureOutputRoughness);
+        metallic_roughness_texture =
+            AddTextureShader(ctx, material_path, "metallic_roughness_tex", *resource.metallic_roughness_texture,
+                             {TextureOutputMetallic, TextureOutputRoughness});
+    }
+
+    auto *surface = DefinePrim(ctx, surface_path, "Shader");
+    if (!surface)
+    {
+        return material_path;
+    }
+
+    SetAttribute(*surface, "info:id", lightusd::Value::MakeToken("UsdPreviewSurface"), "token", true);
+    SetAttribute(*surface, "inputs:useSpecularWorkflow", lightusd::Value(int32_t{0}), "int");
+    DeclareAttribute(*surface, "outputs:surface", lightusd::TypeId::Token, "token");
+
+    if (!base_color_texture.empty())
+    {
+        ConnectAttribute(*surface, "inputs:diffuseColor", lightusd::TypeId::Color3f, "color3f",
+                         base_color_texture + "." + TextureOutputRgb);
     }
     else
     {
-        surface.metallic = resource.metallic;
-        surface.roughness = resource.roughness;
+        SetAttribute(*surface, "inputs:diffuseColor", ColorCast(resource.base_color), "color3f");
+    }
+
+    if (!emissive_texture.empty())
+    {
+        ConnectAttribute(*surface, "inputs:emissiveColor", lightusd::TypeId::Color3f, "color3f",
+                         emissive_texture + "." + TextureOutputRgb);
+    }
+    else
+    {
+        SetAttribute(*surface, "inputs:emissiveColor", ColorCast(resource.emissive_color), "color3f");
+    }
+
+    if (!normal_texture.empty())
+    {
+        ConnectAttribute(*surface, "inputs:normal", lightusd::TypeId::Normal3f, "normal3f",
+                         normal_texture + "." + TextureOutputRgb);
+    }
+
+    if (!metallic_roughness_texture.empty())
+    {
+        ConnectAttribute(*surface, "inputs:metallic", lightusd::TypeId::Float, "float",
+                         metallic_roughness_texture + "." + TextureOutputMetallic);
+        ConnectAttribute(*surface, "inputs:roughness", lightusd::TypeId::Float, "float",
+                         metallic_roughness_texture + "." + TextureOutputRoughness);
+    }
+    else
+    {
+        SetAttribute(*surface, "inputs:metallic", lightusd::Value(resource.metallic), "float");
+        SetAttribute(*surface, "inputs:roughness", lightusd::Value(resource.roughness), "float");
     }
 
     if (material->GetType() == Material::Dieletric)
     {
         // transmissive material. USDLoader maps opacity < 1 back to DieletricMaterial.
-        surface.opacity = 0.f;
-        surface.ior = resource.eta;
+        SetAttribute(*surface, "inputs:opacity", lightusd::Value(0.f), "float");
+        SetAttribute(*surface, "inputs:ior", lightusd::Value(resource.eta), "float");
     }
-
-    tinyusdz::Shader surface_shader;
-    surface_shader.name = "surface";
-    surface_shader.info_id = tinyusdz::kUsdPreviewSurface;
-    surface_shader.value = std::move(surface);
-
-    std::string err;
-    if (!material_prim.add_child(tinyusdz::Prim(surface_shader), false, &err))
-    {
-        Log(Error, "USDExporter: failed to add surface shader: {}", err);
-        ctx.success = false;
-    }
-
-    if (!ctx.material_root.add_child(std::move(material_prim), false, &err))
-    {
-        Log(Error, "USDExporter: failed to add material prim {}: {}", prim_name, err);
-        ctx.success = false;
-    }
-
-    ctx.material_prim_names.emplace(material, prim_name);
 
     return material_path;
 }
 
-std::optional<tinyusdz::Prim> ExportMesh(ExportContext &ctx, const MeshPrimitive &primitive)
+void ExportMesh(ExportContext &ctx, const std::string &parent_path, const MeshPrimitive &primitive)
 {
     const auto &mesh = primitive.GetMeshResource();
     if (!mesh || !mesh->Validate())
     {
         Log(Warn, "USDExporter: skipped mesh with invalid data");
-        return std::nullopt;
+        return;
     }
 
     if (!primitive.GetMaterial())
     {
         Log(Warn, "USDExporter: skipped mesh without material: {}", mesh->name);
-        return std::nullopt;
+        return;
     }
 
-    tinyusdz::GeomMesh geom_mesh;
-    geom_mesh.name = std::format("{}_{}", MakeValidPrimName(mesh->name.empty() ? "mesh" : mesh->name), ctx.num_meshes);
+    // the material network is defined first: defining it would move an already defined mesh prim
+    const std::string material_path = ExportMaterial(ctx, primitive.GetMaterial());
+
+    const std::string mesh_path = MakeChildPath(
+        ctx, parent_path,
+        std::format("{}_{}", MakeValidPrimName(mesh->name.empty() ? "mesh" : mesh->name), ctx.num_meshes));
     ctx.num_meshes++;
 
+    auto *geom_mesh = DefinePrim(ctx, mesh_path, "Mesh");
+    if (!geom_mesh)
     {
-        std::vector<tinyusdz::value::point3f> points(mesh->vertices.size());
-        for (size_t i = 0; i < mesh->vertices.size(); i++)
-        {
-            points[i] = {mesh->vertices[i].x(), mesh->vertices[i].y(), mesh->vertices[i].z()};
-        }
-        geom_mesh.points.set_value(std::move(points));
+        return;
     }
 
     {
-        std::vector<tinyusdz::value::normal3f> normals(mesh->normals.size());
-        for (size_t i = 0; i < mesh->normals.size(); i++)
+        std::vector<float> points;
+        points.reserve(mesh->vertices.size() * 3);
+        for (const auto &v : mesh->vertices)
         {
-            normals[i] = {mesh->normals[i].x(), mesh->normals[i].y(), mesh->normals[i].z()};
+            points.insert(points.end(), {v.x(), v.y(), v.z()});
         }
-        geom_mesh.normals.set_value(std::move(normals));
-        geom_mesh.normals.metas().set_interpolation_enum(tinyusdz::Interpolation::Vertex);
+        SetAttribute(*geom_mesh, "points", lightusd::Value::MakeFloatCompArray(points, lightusd::TypeId::Point3f, 3),
+                     "point3f[]");
     }
 
     {
-        geom_mesh.faceVertexCounts.set_value(std::vector<int32_t>(mesh->GetNumFaces(), 3));
+        std::vector<float> normals;
+        normals.reserve(mesh->normals.size() * 3);
+        for (const auto &n : mesh->normals)
+        {
+            normals.insert(normals.end(), {n.x(), n.y(), n.z()});
+        }
+        SetAttribute(*geom_mesh, "normals", lightusd::Value::MakeFloatCompArray(normals, lightusd::TypeId::Normal3f, 3),
+                     "normal3f[]");
+        SetInterpolation(*geom_mesh, "normals", "vertex");
+    }
+
+    {
+        SetAttribute(*geom_mesh, "faceVertexCounts",
+                     lightusd::Value::MakeIntArray(std::vector<int32_t>(mesh->GetNumFaces(), 3)), "int[]");
 
         std::vector<int32_t> indices(mesh->indices.size());
         for (size_t i = 0; i < mesh->indices.size(); i++)
         {
             indices[i] = static_cast<int32_t>(mesh->indices[i]);
         }
-        geom_mesh.faceVertexIndices.set_value(std::move(indices));
+        SetAttribute(*geom_mesh, "faceVertexIndices", lightusd::Value::MakeIntArray(indices), "int[]");
+        // the schema fallback is catmullClark, which makes other USD viewers subdivide and ignore our normals
+        SetAttribute(*geom_mesh, "subdivisionScheme", lightusd::Value::MakeToken("none"), "token", true);
     }
-
-    std::string err;
 
     if (!mesh->uvs.empty())
     {
-        tinyusdz::GeomPrimvar st;
-        st.set_name("st");
-        st.set_interpolation(tinyusdz::Interpolation::Vertex);
-
-        std::vector<tinyusdz::value::texcoord2f> uvs(mesh->uvs.size());
-        for (size_t i = 0; i < mesh->uvs.size(); i++)
+        std::vector<float> uvs;
+        uvs.reserve(mesh->uvs.size() * 2);
+        for (const auto &uv : mesh->uvs)
         {
-            uvs[i] = {mesh->uvs[i].x(), mesh->uvs[i].y()};
+            uvs.insert(uvs.end(), {uv.x(), uv.y()});
         }
-        st.set_value(std::move(uvs));
-
-        if (!geom_mesh.set_primvar(st, &err))
-        {
-            Log(Error, "USDExporter: failed to set st primvar: {}", err);
-            ctx.success = false;
-        }
+        SetAttribute(*geom_mesh, "primvars:st",
+                     lightusd::Value::MakeFloatCompArray(uvs, lightusd::TypeId::Texcoord2f, 2), "texCoord2f[]");
+        SetInterpolation(*geom_mesh, "primvars:st", "vertex");
     }
 
     if (!mesh->tangents.empty())
     {
-        tinyusdz::GeomPrimvar tangents;
-        tangents.set_name("tangents");
-        tangents.set_interpolation(tinyusdz::Interpolation::Vertex);
-
-        std::vector<tinyusdz::value::float4> tangent_values(mesh->tangents.size());
-        for (size_t i = 0; i < mesh->tangents.size(); i++)
+        std::vector<float> tangents;
+        tangents.reserve(mesh->tangents.size() * 4);
+        for (const auto &t : mesh->tangents)
         {
-            tangent_values[i] = {mesh->tangents[i].x(), mesh->tangents[i].y(), mesh->tangents[i].z(),
-                                 mesh->tangents[i].w()};
+            tangents.insert(tangents.end(), {t.x(), t.y(), t.z(), t.w()});
         }
-        tangents.set_value(std::move(tangent_values));
-
-        if (!geom_mesh.set_primvar(tangents, &err))
-        {
-            Log(Error, "USDExporter: failed to set tangents primvar: {}", err);
-            ctx.success = false;
-        }
+        SetAttribute(*geom_mesh, "primvars:tangents",
+                     lightusd::Value::MakeFloatCompArray(tangents, lightusd::TypeId::Float4, 4), "float4[]");
+        SetInterpolation(*geom_mesh, "primvars:tangents", "vertex");
     }
 
-    {
-        const std::string material_path = ExportMaterial(ctx, primitive.GetMaterial());
-
-        tinyusdz::Relationship binding;
-        binding.set(tinyusdz::Path(material_path, ""));
-        geom_mesh.materialBinding = binding;
-    }
-
-    return tinyusdz::Prim(geom_mesh);
+    geom_mesh->meta().apiSchemas().emplace_back("MaterialBindingAPI");
+    geom_mesh->meta().apiSchemasQualifier() = "prepend";
+    geom_mesh->meta().setApiSchemasAuthored();
+    geom_mesh->set_relationship_targets("material:binding", {lightusd::Path(material_path)});
 }
 
-tinyusdz::Prim ExportCamera(const CameraComponent &camera)
+void ExportCamera(ExportContext &ctx, const std::string &parent_path, const CameraComponent &camera)
 {
+    auto *geom_camera = DefinePrim(ctx, MakeChildPath(ctx, parent_path, "camera"), "Camera");
+    if (!geom_camera)
+    {
+        return;
+    }
+
     const auto &attribute = camera.GetAttribute();
 
-    tinyusdz::GeomCamera geom_camera;
-    geom_camera.name = "camera";
-    geom_camera.projection = tinyusdz::GeomCamera::Projection::Perspective;
+    SetAttribute(*geom_camera, "projection", lightusd::Value::MakeToken("perspective"), "token");
     // USD lens attributes are in millimeters, ours are in meters
-    geom_camera.focalLength = attribute.focal_length * 1000.f;
-    geom_camera.verticalAperture = attribute.sensor_height * 1000.f;
-    geom_camera.fStop = attribute.aperture;
-    geom_camera.focusDistance = attribute.focus_distance;
-
-    return tinyusdz::Prim(geom_camera);
+    SetAttribute(*geom_camera, "focalLength", lightusd::Value(attribute.focal_length * 1000.f), "float");
+    SetAttribute(*geom_camera, "verticalAperture", lightusd::Value(attribute.sensor_height * 1000.f), "float");
+    SetAttribute(*geom_camera, "fStop", lightusd::Value(attribute.aperture), "float");
+    SetAttribute(*geom_camera, "focusDistance", lightusd::Value(attribute.focus_distance), "float");
 }
 
-tinyusdz::Prim ExportDirectionalLight(const DirectionalLight &light)
+void ExportDirectionalLight(ExportContext &ctx, const std::string &parent_path, const DirectionalLight &light)
 {
-    tinyusdz::DistantLight distant_light;
-    distant_light.name = "light";
-    // our light color carries intensity. direction comes from the parent Xform.
-    distant_light.color = ColorCast(light.GetColor());
-    distant_light.intensity = 1.f;
+    auto *distant_light = DefinePrim(ctx, MakeChildPath(ctx, parent_path, "light"), "DistantLight");
+    if (!distant_light)
+    {
+        return;
+    }
 
-    return tinyusdz::Prim(distant_light);
+    // our light color carries intensity. direction comes from the parent Xform.
+    SetAttribute(*distant_light, "inputs:color", ColorCast(light.GetColor()), "color3f");
+    SetAttribute(*distant_light, "inputs:intensity", lightusd::Value(1.f), "float");
 }
 
-std::optional<tinyusdz::Prim> ExportSkyLight(ExportContext &ctx, const SkyLight &light)
+void ExportSkyLight(ExportContext &ctx, const std::string &parent_path, const SkyLight &light)
 {
     const auto &sky_map_path = light.GetSkyMapPath();
-    if (sky_map_path.empty())
+
+    std::string relative_path;
+    if (!sky_map_path.empty())
+    {
+        // copy the sky map file as an asset so the exported scene is self-contained.
+        // sky maps can be found either in resources or in generated files (see Image2D::LoadFromFile).
+        std::vector<char> data;
+        if (light.GetSkyMapData())
+        {
+            data = *light.GetSkyMapData();
+        }
+        else
+        {
+            auto *file_manager = FileManager::GetNativeFileManager();
+            data = file_manager->Read(Path::Resource(sky_map_path));
+            if (data.empty())
+            {
+                data = file_manager->Read(Path::Internal(sky_map_path));
+            }
+        }
+
+        if (data.empty())
+        {
+            Log(Error, "USDExporter: failed to read sky map {}", sky_map_path);
+            ctx.success = false;
+            return;
+        }
+
+        relative_path = std::string(TextureDirName) + "/" + std::filesystem::path(sky_map_path).filename().string();
+
+        if (!WriteAsset(ctx, relative_path, data))
+        {
+            ctx.success = false;
+            return;
+        }
+    }
+
+    auto *dome_light = DefinePrim(ctx, MakeChildPath(ctx, parent_path, "sky"), "DomeLight");
+    if (!dome_light)
+    {
+        return;
+    }
+
+    if (relative_path.empty())
     {
         // procedural sky: color only
-        tinyusdz::DomeLight dome_light;
-        dome_light.name = "sky";
-        dome_light.color = ColorCast(light.GetColor());
-        dome_light.intensity = 1.f;
-
-        return tinyusdz::Prim(dome_light);
+        SetAttribute(*dome_light, "inputs:color", ColorCast(light.GetColor()), "color3f");
     }
-
-    // copy the sky map file beside the output so the exported scene is self-contained.
-    // sky maps can be found either in resources or in generated files (see Image2D::LoadFromFile).
-    auto *file_manager = FileManager::GetNativeFileManager();
-    auto data = file_manager->Read(Path::Resource(sky_map_path));
-    if (data.empty())
+    else
     {
-        data = file_manager->Read(Path::Internal(sky_map_path));
+        SetAttribute(*dome_light, "inputs:texture:file", lightusd::Value::MakeAssetPath(relative_path), "asset");
     }
-
-    if (data.empty())
-    {
-        Log(Error, "USDExporter: failed to read sky map {}", sky_map_path);
-        ctx.success = false;
-        return std::nullopt;
-    }
-
-    std::string relative_path =
-        std::string(TextureDirName) + "/" + std::filesystem::path(sky_map_path).filename().string();
-
-    Path target_path(ctx.output_dir.path / relative_path, ctx.output_dir.type);
-    if (file_manager->Write(target_path, data).empty())
-    {
-        Log(Error, "USDExporter: failed to write sky map {}", target_path.path.string());
-        ctx.success = false;
-        return std::nullopt;
-    }
-
-    tinyusdz::DomeLight dome_light;
-    dome_light.name = "sky";
-    dome_light.file = tinyusdz::value::AssetPath(relative_path);
-    dome_light.intensity = 1.f;
-
-    return tinyusdz::Prim(dome_light);
+    SetAttribute(*dome_light, "inputs:intensity", lightusd::Value(1.f), "float");
 }
 
-tinyusdz::Prim ExportNode(ExportContext &ctx, SceneNode *node)
+// returns the authored prim path
+std::string ExportNode(ExportContext &ctx, const std::string &parent_path, SceneNode *node)
 {
-    tinyusdz::Xform xform;
-    xform.name = MakeValidPrimName(std::string(node->GetName()));
+    const std::string path = MakeChildPath(ctx, parent_path, MakeValidPrimName(std::string(node->GetName())));
 
+    if (auto *xform = DefinePrim(ctx, path, "Xform"))
     {
-        tinyusdz::XformOp op;
-        op.op_type = tinyusdz::XformOp::OpType::Transform;
-        op.set_value(MatrixCast(node->GetLocalTransform().GetTransformData().matrix()));
-        xform.xformOps.push_back(op);
+        SetDisplayName(*xform, std::string(node->GetName()));
+        SetAttribute(*xform, "xformOp:transform", MatrixCast(node->GetLocalTransform().GetTransformData().matrix()),
+                     "matrix4d");
+        SetAttribute(*xform, "xformOpOrder", lightusd::Value::MakeTokenArray({"xformOp:transform"}), "token[]", true);
     }
-
-    tinyusdz::Prim prim(xform);
-    prim.metas().set_displayName(std::string(node->GetName()));
 
     for (const auto &component : node->GetComponents())
     {
-        std::optional<tinyusdz::Prim> component_prim;
-
         if (auto *mesh = dynamic_cast<MeshPrimitive *>(component.get()))
         {
-            component_prim = ExportMesh(ctx, *mesh);
+            ExportMesh(ctx, path, *mesh);
         }
         else if (auto *camera = dynamic_cast<CameraComponent *>(component.get()))
         {
-            component_prim = ExportCamera(*camera);
+            ExportCamera(ctx, path, *camera);
         }
         else if (auto *directional_light = dynamic_cast<DirectionalLight *>(component.get()))
         {
-            component_prim = ExportDirectionalLight(*directional_light);
+            ExportDirectionalLight(ctx, path, *directional_light);
         }
         else if (auto *sky_light = dynamic_cast<SkyLight *>(component.get()))
         {
-            component_prim = ExportSkyLight(ctx, *sky_light);
+            ExportSkyLight(ctx, path, *sky_light);
         }
         else
         {
             Log(Warn, "USDExporter: skipped unsupported component on node {}", node->GetName());
         }
-
-        if (component_prim)
-        {
-            std::string err;
-            if (!prim.add_child(std::move(*component_prim), true, &err))
-            {
-                Log(Error, "USDExporter: failed to add component prim to {}: {}", node->GetName(), err);
-                ctx.success = false;
-            }
-        }
     }
 
     for (const auto &child : node->GetChildren())
     {
-        std::string err;
-        if (!prim.add_child(ExportNode(ctx, child.get()), true, &err))
-        {
-            Log(Error, "USDExporter: failed to add child prim to {}: {}", node->GetName(), err);
-            ctx.success = false;
-        }
+        ExportNode(ctx, path, child.get());
     }
 
-    return prim;
+    return path;
+}
+
+bool SerializeLayer(const lightusd::Layer &layer, bool binary, std::vector<char> *data, std::string *err)
+{
+    if (binary)
+    {
+        std::vector<uint8_t> buffer;
+        const auto result = lightusd::WriteLayerToUSDCMemory(buffer, layer);
+        if (!result.success)
+        {
+            *err = result.error;
+            return false;
+        }
+        data->assign(buffer.begin(), buffer.end());
+        return true;
+    }
+
+    std::ostringstream stream;
+    const auto result = lightusd::WriteLayer(stream, layer);
+    if (!result.success)
+    {
+        *err = result.error;
+        return false;
+    }
+    const auto text = std::move(stream).str();
+    data->assign(text.begin(), text.end());
+    return true;
 }
 } // namespace
 
@@ -540,68 +670,62 @@ bool USDExporter::Export(Scene *scene, const Path &output_file)
         return false;
     }
 
-    if (output_file.path.extension() != ".usda")
+    const auto extension = output_file.path.extension();
+    if (extension != ".usda" && extension != ".usdc" && extension != ".usdz")
     {
-        Log(Error, "USDExporter: only .usda output is supported: {}", output_file.path.string());
+        Log(Error, "USDExporter: output must be .usda, .usdc or .usdz: {}", output_file.path.string());
         return false;
     }
 
     ExportContext ctx;
     ctx.output_dir = Path(output_file.path.parent_path(), output_file.type);
+    ctx.package = extension == ".usdz";
 
     auto *file_manager = FileManager::GetNativeFileManager();
-    if (!file_manager->TryCreateDirectory(Path(ctx.output_dir.path / TextureDirName, ctx.output_dir.type)))
+    if (!ctx.package &&
+        !file_manager->TryCreateDirectory(Path(ctx.output_dir.path / TextureDirName, ctx.output_dir.type)))
     {
         Log(Error, "USDExporter: failed to create output directory {}", ctx.output_dir.path.string());
         return false;
     }
 
-    {
-        tinyusdz::Scope material_scope;
-        material_scope.name = MaterialRootPrimName;
-        ctx.material_root = tinyusdz::Prim(material_scope);
-    }
+    const std::string root_path = ExportNode(ctx, "", scene->GetRootNode());
 
-    auto root_prim = ExportNode(ctx, scene->GetRootNode());
-    const std::string root_prim_name = root_prim.element_name();
+    auto &meta = ctx.layer.meta();
+    meta.defaultPrim = root_path.substr(1);
+    meta.defaultPrim_set = true;
+    meta.upAxis = "Z";
+    meta.upAxis_set = true;
+    meta.metersPerUnit = 1.0;
+    meta.metersPerUnit_set = true;
 
-    tinyusdz::Stage stage;
-    stage.metas().upAxis = tinyusdz::Axis::Z;
-    stage.metas().metersPerUnit = 1.0;
-    stage.metas().defaultPrim = tinyusdz::value::token(root_prim_name);
+    ctx.layer.finalize();
 
-    if (!stage.add_root_prim(std::move(root_prim)))
-    {
-        Log(Error, "USDExporter: failed to add scene root prim: {}", stage.get_error());
-        return false;
-    }
-
-    if (!ctx.material_root.children().empty())
-    {
-        if (!stage.add_root_prim(std::move(ctx.material_root)))
-        {
-            Log(Error, "USDExporter: failed to add material root prim: {}", stage.get_error());
-            return false;
-        }
-    }
-
-    if (!stage.commit())
-    {
-        Log(Error, "USDExporter: failed to commit stage: {}", stage.get_error());
-        return false;
-    }
-
-    std::string warn;
+    std::vector<char> data;
     std::string err;
-    if (!tinyusdz::usda::SaveAsUSDA(output_file.Resolved().string(), stage, &warn, &err))
+    if (!SerializeLayer(ctx.layer, extension != ".usda", &data, &err))
     {
         Log(Error, "USDExporter: failed to save {}: {}", output_file.path.string(), err);
         return false;
     }
 
-    if (!warn.empty())
+    if (ctx.package)
     {
-        Log(Warn, "USDExporter: saved {} with warning: {}", output_file.path.string(), warn);
+        std::vector<uint8_t> package;
+        const auto result = lightusd::WriteUSDZFromUSDCAndAssetsToMemory(
+            package, reinterpret_cast<const uint8_t *>(data.data()), data.size(), ctx.package_assets);
+        if (!result.success)
+        {
+            Log(Error, "USDExporter: failed to package {}: {}", output_file.path.string(), result.error);
+            return false;
+        }
+        data.assign(package.begin(), package.end());
+    }
+
+    if (file_manager->Write(output_file, data).empty())
+    {
+        Log(Error, "USDExporter: failed to write {}", output_file.path.string());
+        return false;
     }
 
     if (!ctx.success)

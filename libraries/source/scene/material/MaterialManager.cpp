@@ -6,6 +6,8 @@
 #include "scene/material/Material.h"
 #include "scene/material/MetalMaterial.h"
 
+#include <algorithm>
+
 namespace sparkle
 {
 MaterialManager *MaterialManager::instance_ = nullptr;
@@ -45,7 +47,11 @@ void MaterialManager::Destroy()
 
 std::shared_ptr<Material> MaterialManager::GetRandomMetalMaterial()
 {
-    auto material_id = static_cast<unsigned>(sampler::RandomUnit<true>() * static_cast<unsigned>(MetalType::COUNT - 1));
+    constexpr auto MetalCount = static_cast<unsigned>(MetalType::COUNT);
+
+    // RandomUnit includes 1
+    const auto material_id =
+        std::min(static_cast<unsigned>(sampler::RandomUnit<true>() * static_cast<float>(MetalCount)), MetalCount - 1);
     return metals_[material_id];
 }
 } // namespace sparkle

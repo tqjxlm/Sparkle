@@ -24,6 +24,13 @@ public:
         is_attached_ = true;
     }
 
+    // undoes OnAttach: the component leaves the scene's registrations and render thread, and may attach again
+    virtual void OnDetach()
+    {
+        ASSERT(is_attached_);
+        is_attached_ = false;
+    }
+
     [[nodiscard]] virtual AABB GetWorldBoundingBox() const
     {
         return {};

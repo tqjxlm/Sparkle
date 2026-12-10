@@ -6,6 +6,8 @@
 #include <atomic>
 #include <memory>
 #include <mutex>
+#include <span>
+#include <string>
 #include <vector>
 
 namespace sparkle
@@ -47,7 +49,12 @@ public:
     // Handles BGRA swizzle and linear-to-sRGB conversion for HDR formats.
     static Image2D CreateFromRawPixels(const uint8_t *data, unsigned width, unsigned height, PixelFormat source_format);
 
+    // decodes 8-bit images to R8G8B8A8Unorm and HDR images to RGBAFloat16.
+    // the string overload searches the packed folder, then the generated folder.
     bool LoadFromFile(const std::string &file_path);
+    bool LoadFromFile(const Path &file_path);
+    // decodes an encoded image file's content. file_path names it, as for LoadFromFile.
+    bool LoadFromMemory(std::span<const char> data, const std::string &file_path);
 
     bool CopyFrom(const Image2D &other);
 
@@ -102,6 +109,9 @@ public:
     }
 
     [[nodiscard]] bool WriteToFile(const Path &file_path) const;
+
+    // the image as a .hdr file for HDR formats, a .png file otherwise. empty on failure.
+    [[nodiscard]] std::vector<char> Encode() const;
 
     // content identity over pixels, dimensions and format
     [[nodiscard]] uint32_t GetContentHash() const;

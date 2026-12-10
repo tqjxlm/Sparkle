@@ -9,11 +9,18 @@ class SpherePrimitive : public MeshPrimitive
 public:
     explicit SpherePrimitive();
 
-    void OnTransformChange() override;
+protected:
+    std::unique_ptr<PrimitiveRenderProxy> CreatePrimitiveRenderProxy() override;
 
-    std::unique_ptr<RenderProxy> CreateRenderProxy() override;
+    void CollectAttributeUpdates(RenderProxy *proxy, bool transform_changed,
+                                 std::vector<std::function<void()>> &updates) override;
 
 private:
-    float radius_ = 1.f;
+    // the world radius of the unit sphere mesh under the world transform, which every pipeline renders. a non-uniform
+    // scale is not supported: the cpu path tracer intersects a sphere of the largest scale
+    [[nodiscard]] float GetRadius() const
+    {
+        return GetTransform().GetScale().maxCoeff();
+    }
 };
 } // namespace sparkle

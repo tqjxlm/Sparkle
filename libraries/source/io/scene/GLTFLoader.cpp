@@ -28,6 +28,7 @@
 
 #include <algorithm>
 #include <numeric>
+#include <string_view>
 
 namespace sparkle
 {
@@ -183,11 +184,11 @@ static void LoadVaryingBufferToArray(int type, int component_type, std::vector<T
     }
 }
 
-static void LoadPositionArray(Mesh &loaded_mesh, const Vector3 &scale, const tinygltf::Accessor &attrib_accessor,
+static void LoadPositionArray(Mesh &loaded_mesh, const tinygltf::Accessor &attrib_accessor,
                               const unsigned char *data_ptr, size_t count, size_t byte_stride)
 {
-    const Vector3 p_min = utilities::Vector2Vec3(attrib_accessor.minValues).cwiseProduct(scale);
-    const Vector3 p_max = utilities::Vector2Vec3(attrib_accessor.maxValues).cwiseProduct(scale);
+    const Vector3 p_min = utilities::Vector2Vec3(attrib_accessor.minValues);
+    const Vector3 p_max = utilities::Vector2Vec3(attrib_accessor.maxValues);
 
     loaded_mesh.center = (p_max + p_min) * 0.5f;
     loaded_mesh.extent = (p_max - p_min) * 0.5f;
@@ -195,11 +196,6 @@ static void LoadPositionArray(Mesh &loaded_mesh, const Vector3 &scale, const tin
     ASSERT_EQUAL(attrib_accessor.type, TINYGLTF_TYPE_VEC3);
     LoadVaryingBufferToArray(attrib_accessor.type, attrib_accessor.componentType, loaded_mesh.vertices, data_ptr, count,
                              byte_stride);
-
-    for (auto &vertex : loaded_mesh.vertices)
-    {
-        vertex = vertex.cwiseProduct(scale);
-    }
 }
 
 static std::shared_ptr<Image2D> CreateImage2D(const tinygltf::Image &image, bool is_linear)
@@ -282,8 +278,7 @@ static std::shared_ptr<Image2D> CreateTexture(const tinygltf::Model &model, uint
     return ResolveMaterialTexture(image2d, identity, profile);
 }
 
-static std::shared_ptr<Mesh> LoadPrimitive(const tinygltf::Model &model, const tinygltf::Primitive &primitive,
-                                           const Vector3 &scale)
+static std::shared_ptr<Mesh> LoadPrimitive(const tinygltf::Model &model, const tinygltf::Primitive &primitive)
 {
     auto loaded_mesh_ptr = std::make_shared<Mesh>();
 
@@ -397,7 +392,7 @@ static std::shared_ptr<Mesh> LoadPrimitive(const tinygltf::Model &model, const t
 
             if (attribute.first == "POSITION")
             {
-                LoadPositionArray(loaded_mesh, scale, attrib_accessor, data_ptr, count, byte_stride);
+                LoadPositionArray(loaded_mesh, attrib_accessor, data_ptr, count, byte_stride);
             }
             else if (attribute.first == "NORMAL")
             {
@@ -445,13 +440,18 @@ static std::vector<std::shared_ptr<Material>> LoadMaterials(const tinygltf::Mode
     {
         MaterialResource raw_material;
 
+        // factors always apply, and a texture multiplies its factor
+        raw_material.base_color = utilities::Vector2Vec3(material.pbrMetallicRoughness.baseColorFactor);
+        raw_material.metallic = static_cast<float>(material.pbrMetallicRoughness.metallicFactor);
+        raw_material.roughness = static_cast<float>(material.pbrMetallicRoughness.roughnessFactor);
+        raw_material.emissive_color = utilities::Vector2Vec3(material.emissiveFactor);
+
         if (material.pbrMetallicRoughness.baseColorTexture.index >= 0)
         {
             auto base_color_texture =
                 CreateTexture(model, static_cast<unsigned>(material.pbrMetallicRoughness.baseColorTexture.index),
                               TextureCompression::Profile::Color, model_dir, path_type);
             raw_material.base_color_texture = base_color_texture;
-            raw_material.base_color = utilities::Vector2Vec3(material.pbrMetallicRoughness.baseColorFactor);
         }
 
         if (material.normalTexture.index >= 0)
@@ -467,8 +467,6 @@ static std::vector<std::shared_ptr<Material>> LoadMaterials(const tinygltf::Mode
                 model, static_cast<unsigned>(material.pbrMetallicRoughness.metallicRoughnessTexture.index),
                 TextureCompression::Profile::Data, model_dir, path_type);
             raw_material.metallic_roughness_texture = metallic_roughness_texture;
-            raw_material.metallic = static_cast<float>(material.pbrMetallicRoughness.metallicFactor);
-            raw_material.roughness = static_cast<float>(material.pbrMetallicRoughness.roughnessFactor);
         }
 
         if (material.emissiveTexture.index >= 0)
@@ -476,7 +474,6 @@ static std::vector<std::shared_ptr<Material>> LoadMaterials(const tinygltf::Mode
             auto emissive_texture = CreateTexture(model, static_cast<unsigned>(material.emissiveTexture.index),
                                                   TextureCompression::Profile::Color, model_dir, path_type);
             raw_material.emissive_texture = emissive_texture;
-            raw_material.emissive_color = utilities::Vector2Vec3(material.emissiveFactor);
         }
 
         raw_material.name = material.name;
@@ -488,39 +485,84 @@ static std::vector<std::shared_ptr<Material>> LoadMaterials(const tinygltf::Mode
     return material_resources;
 }
 
-static std::shared_ptr<SceneNode> ProcessNode(const tinygltf::Model &model, unsigned node_id,
-                                              const std::vector<std::shared_ptr<Material>> &materials, Scene *scene)
+// the node's authored local transform, rotated by axis_conversion in its parent's space
+static void SetLocalTransform(SceneNode &scene_node, const tinygltf::Node &node, const Rotation &axis_conversion)
 {
-    const auto &node = model.nodes[node_id];
+    if (node.matrix.size() == 16)
+    {
+        // glTF matrices are column-major
+        Mat4x4 matrix;
+        for (int i = 0; i < 16; i++)
+        {
+            matrix(i % 4, i / 4) = static_cast<Scalar>(node.matrix[static_cast<size_t>(i)]);
+        }
 
-    std::shared_ptr<SceneNode> scene_node = std::make_shared<SceneNode>(scene, node.name);
-    Rotation rotation = node.rotation.empty() ? Rotation::Identity()
-                                              : utilities::Vector4AsQuaternion(utilities::Vector2Vec4(node.rotation));
+        Mat4x4 conversion = Mat4x4::Identity();
+        conversion.topLeftCorner<3, 3>() = axis_conversion.toRotationMatrix();
+        const Mat4x4 local_matrix = conversion * matrix;
+        scene_node.SetTransform(local_matrix);
+        return;
+    }
 
-    // gltf assumes y-up coordinates. we need z-up here
-    rotation = Eigen::AngleAxis<Scalar>(utilities::ToRadian(90.0f), Right) * rotation;
+    const Rotation rotation = node.rotation.empty()
+                                  ? Rotation::Identity()
+                                  : utilities::Vector4AsQuaternion(utilities::Vector2Vec4(node.rotation));
+    const Vector3 translation = node.translation.empty() ? Zeros : utilities::Vector2Vec3(node.translation);
+    const Vector3 scale = node.scale.empty() ? Ones : utilities::Vector2Vec3(node.scale);
 
-    auto translation = node.translation.empty() ? Zeros : utilities::Vector2Vec3(node.translation);
-    auto scale = node.scale.empty() ? Ones : utilities::Vector2Vec3(node.scale);
+    scene_node.SetTransform(axis_conversion * translation, (axis_conversion * rotation).normalized(), scale);
+}
 
-    // scale is applied immediately on loading, so leave it as ones here
-    scene_node->SetTransform(translation, rotation.normalized(), Ones);
+struct GLTFLoaderContext
+{
+    const tinygltf::Model &model;
+    const std::vector<std::shared_ptr<Material>> &materials;
+    Scene *scene;
+    // the loaded primitives of each glTF mesh, filled when a node first uses the mesh
+    std::vector<std::vector<std::shared_ptr<Mesh>>> meshes;
+};
+
+// nodes that use the same glTF mesh share its loaded primitives
+static const std::vector<std::shared_ptr<Mesh>> &GetMeshResources(GLTFLoaderContext &ctx, size_t mesh_id)
+{
+    auto &mesh_resources = ctx.meshes[mesh_id];
+    if (!mesh_resources.empty())
+    {
+        return mesh_resources;
+    }
+
+    const auto &mesh = ctx.model.meshes[mesh_id];
+    for (auto primitive_id = 0u; primitive_id < mesh.primitives.size(); ++primitive_id)
+    {
+        auto mesh_resource = LoadPrimitive(ctx.model, mesh.primitives[primitive_id]);
+        mesh_resource->name = std::format("{}_{}", mesh.name, primitive_id);
+        mesh_resources.emplace_back(mesh_resource);
+    }
+
+    return mesh_resources;
+}
+
+static std::shared_ptr<SceneNode> ProcessNode(GLTFLoaderContext &ctx, unsigned node_id, const Rotation &axis_conversion)
+{
+    const auto &node = ctx.model.nodes[node_id];
+
+    std::shared_ptr<SceneNode> scene_node = std::make_shared<SceneNode>(ctx.scene, node.name);
+    SetLocalTransform(*scene_node, node, axis_conversion);
 
     if (node.mesh > -1)
     {
-        const auto &mesh = model.meshes[static_cast<size_t>(node.mesh)];
+        const auto mesh_id = static_cast<size_t>(node.mesh);
+        const auto &primitives = ctx.model.meshes[mesh_id].primitives;
+        const auto &mesh_resources = GetMeshResources(ctx, mesh_id);
 
         // every primitive corresponds to a mesh component
-        for (auto primitive_id = 0u; primitive_id < mesh.primitives.size(); ++primitive_id)
+        for (size_t primitive_id = 0; primitive_id < primitives.size(); ++primitive_id)
         {
-            const auto &primitive = mesh.primitives[primitive_id];
-            auto mesh_resource = LoadPrimitive(model, primitive, scale);
+            const auto material_id = primitives[primitive_id].material;
 
-            mesh_resource->name = std::format("{}_{}", mesh.name, primitive_id);
-
-            auto mesh_component = std::make_shared<MeshPrimitive>(mesh_resource);
-            mesh_component->SetMaterial(primitive.material >= 0 ? materials[static_cast<size_t>(primitive.material)]
-                                                                : MaterialManager::Instance().GetDefaultMaterial());
+            auto mesh_component = std::make_shared<MeshPrimitive>(mesh_resources[primitive_id]);
+            mesh_component->SetMaterial(material_id >= 0 ? ctx.materials[static_cast<size_t>(material_id)]
+                                                         : MaterialManager::Instance().GetDefaultMaterial());
 
             scene_node->AddComponent(mesh_component);
         }
@@ -531,7 +573,7 @@ static std::shared_ptr<SceneNode> ProcessNode(const tinygltf::Model &model, unsi
         // has children, keep traversing
         for (auto i : node.children)
         {
-            scene_node->AddChild(ProcessNode(model, static_cast<unsigned>(i), materials, scene));
+            scene_node->AddChild(ProcessNode(ctx, static_cast<unsigned>(i), Rotation::Identity()));
         }
     }
 
@@ -561,8 +603,14 @@ std::shared_ptr<SceneNode> GLTFLoader::Load(Scene *scene)
     auto parent_path = asset_root_.path.parent_path().string();
 
     ASSERT(data.size() < std::numeric_limits<int>::max());
-    const bool ret = loader_->LoadASCIIFromString(&model, &err, &warn, data.data(),
-                                                  static_cast<unsigned int>(data.size()), parent_path);
+    const auto size = static_cast<unsigned int>(data.size());
+
+    // a binary glTF (.glb) starts with the magic "glTF"
+    const bool is_binary = std::string_view(data.data(), data.size()).starts_with("glTF");
+    const bool ret = is_binary ? loader_->LoadBinaryFromMemory(&model, &err, &warn,
+                                                               reinterpret_cast<const unsigned char *>(data.data()),
+                                                               size, parent_path)
+                               : loader_->LoadASCIIFromString(&model, &err, &warn, data.data(), size, parent_path);
 
     if (!ret)
     {
@@ -584,11 +632,21 @@ std::shared_ptr<SceneNode> GLTFLoader::Load(Scene *scene)
 
     if (model.scenes.empty())
     {
-        // this is unusual, try to parse it as a flat scene with a dummy scene root
-        nodes_to_traverse.resize(model.nodes.size());
+        // this is unusual, try to parse every node that is no other node's child as a root
+        std::vector<bool> is_child(model.nodes.size(), false);
+        for (const auto &node : model.nodes)
+        {
+            for (auto child : node.children)
+            {
+                is_child[static_cast<size_t>(child)] = true;
+            }
+        }
         for (unsigned i = 0; i < model.nodes.size(); i++)
         {
-            nodes_to_traverse[i] = static_cast<int>(i);
+            if (!is_child[i])
+            {
+                nodes_to_traverse.push_back(static_cast<int>(i));
+            }
         }
         nodes_to_traverse_ref = &nodes_to_traverse;
     }
@@ -600,9 +658,18 @@ std::shared_ptr<SceneNode> GLTFLoader::Load(Scene *scene)
 
     auto materials = LoadMaterials(model, asset_root_.path.parent_path().generic_string(), asset_root_.type);
 
+    GLTFLoaderContext ctx{
+        .model = model,
+        .materials = materials,
+        .scene = scene,
+        .meshes = std::vector<std::vector<std::shared_ptr<Mesh>>>(model.meshes.size()),
+    };
+
+    // glTF is y-up and the engine is z-up. callers place the loaded root, so its children convert.
+    const Rotation y_up_to_z_up(Eigen::AngleAxis<Scalar>(utilities::ToRadian(90.0f), Right));
     for (auto i : *nodes_to_traverse_ref)
     {
-        loaded_root->AddChild(ProcessNode(model, static_cast<unsigned>(i), materials, scene));
+        loaded_root->AddChild(ProcessNode(ctx, static_cast<unsigned>(i), y_up_to_z_up));
     }
 
     return loaded_root;

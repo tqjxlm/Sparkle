@@ -88,6 +88,7 @@ A pass that reads what an earlier pass wrote at the same pixel declares `PixelLo
 
 * A variant is a `<source>:<DEFINE>` entry of `SHADER_VARIANTS` in [shaders/CMakeLists.txt](../shaders/CMakeLists.txt), loaded with `RHIContext::CreateShader<T>("<DEFINE>")`.
 * In the variant, the input is a global `SubpassInput` with `[[vk::input_attachment_index(slot)]]` under the sampled texture's name and binding, read with `SubpassLoad()`. Vulkan reads it as an input attachment, Metal as a framebuffer fetch (`[[color(slot)]]`).
+* The variant leaves the sampler of a sampled read unused, so its binding is [inactive](Architecture.md#shader-bindings) there and the pass binds it to both variants alike.
 * The variant pipeline compiles only once the graph keeps a read pixel-local, so a device without pixel-local reads never compiles a shader it cannot run.
 
 ## What the Compiler Decides

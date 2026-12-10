@@ -248,7 +248,6 @@ void RGBuilder::Declare(RGTextureRange texture, RHIResourceAccess access, RHIIma
                              .slot = slot,
                              .clear = std::move(clear),
                              .bindings = {},
-                             .sampled_bindings = {},
                              .barriers = {},
                              .states = {},
                              .load_reason = {},
@@ -389,11 +388,6 @@ RHIResourceRef<RHISampler> RGBuilder::GetSampler(RHIContext *rhi, const RHISampl
 void RGBuilder::BindLastAccess(ImageBinding binding)
 {
     graph_.passes_[pass_].accesses.back().bindings.push_back(std::move(binding));
-}
-
-void RGBuilder::BindLastAccessWhenSampled(ImageBinding binding)
-{
-    graph_.passes_[pass_].accesses.back().sampled_bindings.push_back(std::move(binding));
 }
 
 void RGBuilder::BindPlaceholder(const RHIResourceRef<RHIImage> &placeholder, ImageBinding binding)
@@ -795,8 +789,6 @@ void RenderGraph::ResolvePixelLocalReads(uint32_t index)
             continue;
         }
 
-        std::ranges::move(access.sampled_bindings, std::back_inserter(access.bindings));
-        access.sampled_bindings.clear();
         const Pass *writer = nullptr;
         for (auto earlier = index; earlier-- > 0 && !writer;)
         {

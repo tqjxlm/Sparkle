@@ -19,7 +19,7 @@ public:
     }
 
 protected:
-    std::unique_ptr<RenderProxy> CreateRenderProxy() override;
+    std::unique_ptr<PrimitiveRenderProxy> CreatePrimitiveRenderProxy() override;
 
     std::shared_ptr<Mesh> raw_mesh_;
 };

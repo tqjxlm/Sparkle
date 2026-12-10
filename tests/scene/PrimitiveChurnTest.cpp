@@ -19,7 +19,7 @@
 namespace sparkle
 {
 // adds and removes spheres within one render frame: a new sphere changes its material, which removes its first render
-// proxy again and swaps a second new sphere into its slot, and a sphere attached before is destroyed, which swaps the
+// proxy again and swaps a second new sphere into its slot, and a sphere attached before is removed, which swaps the
 // new render proxy of the first sphere into its slot. the frame is screenshotted, then the same spheres are removed
 // and added again over separate frames and screenshotted as the reference. tests/scene/primitive_churn_test.py
 // requires both screenshots to match, so a mesh pass that drew a slot with the wrong mesh, or crashed, fails.
@@ -142,16 +142,12 @@ private:
     // every render command queued here reaches the render thread in one batch, which one render frame consumes
     void Churn(Scene *scene)
     {
-        // RemoveChild hands the render thread what is queued so far; the sphere's render proxy goes when the node dies
-        auto removed = FindChild(scene->GetRootNode(), removed_);
-        scene->GetRootNode()->RemoveChild(removed_);
-
         SpherePrimitive *left_sphere = nullptr;
         std::tie(left_, left_sphere) = AddSphere(scene, "ChurnLeft", LeftPosition, first_material_);
         std::tie(right_, std::ignore) = AddSphere(scene, "ChurnRight", RightPosition, right_material_);
         left_sphere->SetMaterial(left_material_);
 
-        removed.reset();
+        scene->GetRootNode()->RemoveChild(removed_);
 
         RunOnRenderThread([this, scene_proxy = scene->GetRenderProxy()] {
             using ChangeType = SceneRenderProxy::PrimitiveChangeType;
@@ -176,7 +172,7 @@ private:
         });
     }
 
-    // attaches a sphere and gives it a material, which queues the render command that creates its render proxy
+    // attaches a sphere and gives it a material, which creates its render proxy and queues the command that adds it
     static std::tuple<SceneNode *, SpherePrimitive *> AddSphere(Scene *scene, const std::string &name,
                                                                 const Vector3 &position,
                                                                 const std::shared_ptr<Material> &material)
@@ -185,12 +181,6 @@ private:
         node->SetTransform(position, Zeros, Ones * SphereRadius);
         sphere->SetMaterial(material);
         return {node.get(), sphere.get()};
-    }
-
-    static std::shared_ptr<SceneNode> FindChild(const SceneNode *parent, const SceneNode *child)
-    {
-        return *std::ranges::find_if(parent->GetChildren(),
-                                     [child](const std::shared_ptr<SceneNode> &node) { return node.get() == child; });
     }
 
     template <typename Task> void RunOnRenderThread(Task &&task)

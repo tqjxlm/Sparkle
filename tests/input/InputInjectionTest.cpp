@@ -61,6 +61,12 @@ public:
 
         if (current_step_ >= steps_.size())
         {
+            if (!VerifyDoubleClickReset(app))
+            {
+                Log(Error, "[{}] double-click reset/cooldown state machine misbehaves", GetName());
+                return Result::Fail;
+            }
+            Log(Info, "[{}] double-click reset/cooldown checks passed", GetName());
             return Result::Pass;
         }
 
@@ -103,6 +109,82 @@ private:
     {
         app.PushInputEvent(PointerEvent{.action = PointerAction::Down, .position = position});
         app.PushInputEvent(PointerEvent{.action = PointerAction::Up, .position = position});
+    }
+
+    static void InjectTouchTap(AppFramework &app, const Vector2 &position)
+    {
+        app.PushInputEvent(
+            PointerEvent{.device = PointerDevice::Touch, .action = PointerAction::Down, .position = position});
+        app.PushInputEvent(
+            PointerEvent{.device = PointerDevice::Touch, .action = PointerAction::Up, .position = position});
+    }
+
+    // dispatches synchronously right after Reset() so every check runs well within the 300 ms
+    // double-click and cooldown windows regardless of frame rate.
+    static bool VerifyDoubleClickReset(AppFramework &app)
+    {
+        auto *input_manager = app.GetInputManager();
+        if (!input_manager)
+        {
+            return false;
+        }
+
+        const Vector2 position{400.f, 300.f};
+        unsigned double_tap_count = 0;
+        const auto subscription =
+            input_manager->OnSceneDoubleTap().Subscribe([&double_tap_count](uint8_t) { double_tap_count++; });
+
+        auto verify_sequence = [&](const auto &inject_one) {
+            auto dispatch = [&](int count) {
+                for (int i = 0; i < count; i++)
+                {
+                    inject_one(app, position);
+                }
+                input_manager->DispatchPendingEvents();
+            };
+
+            // single click right after Reset() must not falsely trigger double-tap
+            double_tap_count = 0;
+            input_manager->Reset();
+            dispatch(1);
+            if (double_tap_count != 0)
+            {
+                return false;
+            }
+
+            // Reset() clears the pending first click so a second single click cannot pair with it
+            input_manager->Reset();
+            dispatch(1);
+            if (double_tap_count != 0)
+            {
+                return false;
+            }
+
+            // immediate double click right after Reset() must trigger double-tap (no phantom cooldown)
+            input_manager->Reset();
+            dispatch(2);
+            if (double_tap_count != 1)
+            {
+                return false;
+            }
+
+            // rapid third click right after a double click must not re-trigger double-tap
+            dispatch(1);
+            if (double_tap_count != 1)
+            {
+                return false;
+            }
+
+            // Reset() clears active cooldown, and rapid 3rd/4th clicks within cooldown stay suppressed
+            double_tap_count = 0;
+            input_manager->Reset();
+            dispatch(4);
+            return double_tap_count == 1;
+        };
+
+        const bool ok = verify_sequence(InjectClick) && verify_sequence(InjectTouchTap);
+        input_manager->Reset();
+        return ok;
     }
 
     static void InjectKey(AppFramework &app, Key key)

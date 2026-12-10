@@ -21,6 +21,8 @@ android {
 
                 arguments = fixedArgs + (project.hasProperty('cmakeArgs') ? Arrays.asList(project.cmakeArgs.split(' ')) : [])
                 abiFilters targetAbi
+                // AGP otherwise builds every shared library and executable in the tree, thirdparty tools included
+                targets "sparkle"
             }
         }
     }

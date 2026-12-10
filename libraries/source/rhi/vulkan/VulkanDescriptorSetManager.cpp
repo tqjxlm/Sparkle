@@ -30,26 +30,21 @@ static ShaderDescriptorSetInfo CollectDescriptorSetInfo(const RHIShaderResourceS
 {
     ShaderDescriptorSetInfo info;
 
-    const auto &bindings = resource_set.GetBindings();
+    const auto &entries = resource_set.GetEntries();
 
-    info.AllocateBindings(bindings.size());
+    info.AllocateBindings(entries.size());
 
-    for (auto binding_id = 0u; binding_id < bindings.size(); binding_id++)
+    for (auto index = 0u; index < entries.size(); index++)
     {
-        const auto *shader_binding = bindings[binding_id];
-        if (!shader_binding)
-        {
-            ASSERT(false);
-            continue;
-        }
+        const auto *shader_binding = entries[index].GetBinding();
 
-        VkDescriptorSetLayoutBinding &binding = info.bindings[binding_id];
-        binding.binding = binding_id;
+        VkDescriptorSetLayoutBinding &binding = info.bindings[index];
+        binding.binding = entries[index].binding;
 
         if (shader_binding->IsBindless())
         {
             binding.descriptorCount = RHIShaderResourceBinding::MaxBindlessResources;
-            info.flags[binding_id] |= VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT;
+            info.flags[index] |= VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT;
         }
         else
         {
@@ -59,7 +54,7 @@ static ShaderDescriptorSetInfo CollectDescriptorSetInfo(const RHIShaderResourceS
         if (shader_binding->IsBindless() ||
             shader_binding->GetType() == RHIShaderResourceReflection::ResourceType::AccelerationStructure)
         {
-            info.flags[binding_id] |= VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT;
+            info.flags[index] |= VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT;
         }
 
         binding.descriptorType = GetVulkanDescriptorType(shader_binding->GetType());
@@ -134,9 +129,9 @@ static void CollectDescriptorUpdate(const RHIShaderResourceBinding *binding, uns
 VkDescriptorSet VulkanDescriptorSetManager::AllocateDescriptorSet(VkDescriptorSetLayout layout,
                                                                   const RHIShaderResourceSet &resource_set)
 {
-    for (const auto *binding : resource_set.GetBindings())
+    for (const auto &entry : resource_set.GetEntries())
     {
-        ASSERT_F(binding && binding->GetResource(), "resource not bound {}", binding->GetReflection()->name);
+        ASSERT_F(entry.GetBinding()->GetResource(), "resource not bound {}", entry.GetBinding()->GetReflection()->name);
     }
 
     VkDescriptorSetAllocateInfo alloc_info = {};
@@ -155,28 +150,29 @@ VkDescriptorSet VulkanDescriptorSetManager::AllocateDescriptorSet(VkDescriptorSe
 void VulkanDescriptorSetManager::UpdateDescriptorSet(
     VulkanDescriptorSetManager::SharedDescriptorSet &shared_descriptor_set, const RHIShaderResourceSet &resource_set)
 {
-    const auto &bindings = resource_set.GetBindings();
+    const auto &entries = resource_set.GetEntries();
 
     std::vector<VkWriteDescriptorSet> set_writes;
 
-    for (auto slot = 0u; slot < bindings.size(); slot++)
+    for (auto index = 0u; index < entries.size(); index++)
     {
-        auto *resource = bindings[slot]->GetResource();
-        auto old_id = shared_descriptor_set.bound_resource_id[slot];
+        const auto &entry = entries[index];
+        auto *resource = entry.GetBinding()->GetResource();
+        auto old_id = shared_descriptor_set.bound_resource_id[index];
         auto new_id = resource->GetId();
         const bool is_bindless = resource->IsBindless();
         const bool need_update = old_id != new_id;
         if (need_update)
         {
-            shared_descriptor_set.bound_resource_id[slot] = new_id;
+            shared_descriptor_set.bound_resource_id[index] = new_id;
 
-            CollectDescriptorUpdate(bindings[slot], slot, shared_descriptor_set.resource, set_writes);
+            CollectDescriptorUpdate(entry.GetBinding(), entry.binding, shared_descriptor_set.resource, set_writes);
 
             if (is_bindless)
             {
-                resource_array_set_usage_[old_id].erase({shared_descriptor_set.resource, slot});
+                resource_array_set_usage_[old_id].erase({shared_descriptor_set.resource, entry.binding});
 
-                resource_array_set_usage_[new_id].insert({shared_descriptor_set.resource, slot});
+                resource_array_set_usage_[new_id].insert({shared_descriptor_set.resource, entry.binding});
             }
         }
     }
@@ -212,7 +208,7 @@ VkDescriptorSet VulkanDescriptorSetManager::RequestDescriptorSet(uint32_t resour
             // no descriptor set is available, allocate a new one
             auto &new_set = cache.all_sets.emplace_back(SharedDescriptorSet{});
             new_set.resource = AllocateDescriptorSet(layout, resource_set);
-            new_set.bound_resource_id.resize(resource_set.GetBindings().size());
+            new_set.bound_resource_id.resize(resource_set.GetEntries().size());
 
             descriptor_index = static_cast<unsigned>(cache.all_sets.size() - 1);
         }

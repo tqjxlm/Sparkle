@@ -42,8 +42,38 @@ struct RHIShaderStageUsage
     }
 };
 
-// type and name information for resource(s) declared in shaders
-// - any mismatched property between c++ and shader will cause a fatal error
+// the resources a compiled shader variant uses and where they live, as the shader compiler's binding manifest
+// (docs/ShaderCompiler.md) lists them
+struct RHIShaderManifest
+{
+    enum class Kind : uint8_t
+    {
+        ConstantBuffer,
+        StorageBuffer,
+        Texture,
+        StorageTexture,
+        Sampler,
+        AccelerationStructure,
+        InputAttachment,
+    };
+
+    struct Resource
+    {
+        std::string name;
+        Kind kind;
+        // a Vulkan descriptor set and binding number. on Metal, set 0 and the index in the kind's argument table, or
+        // the color attachment index of an input attachment
+        uint32_t set;
+        uint32_t binding;
+        bool is_bindless;
+    };
+
+    std::string entry_point;
+    // sorted by set and binding
+    std::vector<Resource> resources;
+};
+
+// a shader resource as C++ declares it and, once its binding is active, where the compiled shader places it
 struct RHIShaderResourceReflection
 {
     enum class ResourceType : uint8_t
@@ -61,24 +91,19 @@ struct RHIShaderResourceReflection
     };
 
     std::string_view name;
-    uint32_t set = UINT_MAX;
-    uint32_t slot = UINT_MAX;
     ResourceType type;
-    bool is_bindless = false;
-
-    RHIShaderResourceReflection(std::string_view in_name, ResourceType in_type, bool in_is_bindless)
-        : name(in_name), type(in_type), is_bindless(in_is_bindless)
-    {
-    }
-
-    [[nodiscard]] uint32_t GetHash() const;
+    bool is_bindless;
+    uint32_t set = UINT_MAX;
+    uint32_t binding = UINT_MAX;
 };
 
+class RHIShader;
 class RHIShaderResourceTable;
 class RHIShaderResourceSet;
 
-// binding point between resource(s) declared in shaders and resource(s) used at run time
-// - it is generated with RHIShaderResourceReflection by RHI-specific reflection procedure
+// binding point between a resource declared in C++ and the resource bound to it at run time. the pipeline resolves it
+// against the manifest of its compiled shader: it is active where the manifest lists the resource, and inactive where
+// the compiler removed the resource or the shader never declared it, so binding to it does nothing.
 class RHIShaderResourceBinding
 {
 public:
@@ -87,20 +112,6 @@ public:
     RHIShaderResourceBinding(RHIShaderResourceTable *resource_table, std::string_view name,
                              RHIShaderResourceReflection::ResourceType type, bool is_bindless);
 
-    void UpdateReflectionIndex(uint32_t set, uint32_t slot)
-    {
-        decl_->set = set;
-        decl_->slot = slot;
-    }
-
-    // the compiled shader reads this Texture2D binding as a subpass input
-    void ReflectAsInputAttachment()
-    {
-        ASSERT_F(decl_->type == RHIShaderResourceReflection::ResourceType::Texture2D,
-                 "shader resource {} is a subpass input but not declared as Texture2D", decl_->name);
-        decl_->type = RHIShaderResourceReflection::ResourceType::InputAttachment;
-    }
-
     [[nodiscard]] RHIResource *GetResource() const
     {
         return resource_;
@@ -108,45 +119,45 @@ public:
 
     [[nodiscard]] const RHIShaderResourceReflection *GetReflection() const
     {
-        return decl_.get();
+        return &decl_;
     }
 
-    [[nodiscard]] bool IsRegistered() const
+    [[nodiscard]] bool IsActive() const
     {
-        return decl_ != nullptr;
+        return state_ == State::Active;
     }
 
     [[nodiscard]] bool IsBindless() const
     {
-        return decl_->is_bindless;
+        return decl_.is_bindless;
     }
 
     [[nodiscard]] RHIShaderResourceReflection::ResourceType GetType() const
     {
-        return decl_->type;
-    }
-
-    void Print()
-    {
-        Log(Warn, "Resource {}, array? {}", decl_->name, decl_->is_bindless);
-    }
-
-    void SetParentSet(RHIShaderResourceSet *set)
-    {
-        parent_set_ = set;
+        return decl_.type;
     }
 
 protected:
     void BindResource(RHIResource *resource, bool rebind);
 
-    void Register(std::unique_ptr<RHIShaderResourceReflection> &&decl)
-    {
-        ASSERT(!decl_);
-        decl_ = std::move(decl);
-    }
-
 private:
-    std::unique_ptr<RHIShaderResourceReflection> decl_;
+    friend class RHIShaderResourceTable;
+    friend class RHIShaderResourceSet;
+
+    enum class State : uint8_t
+    {
+        // its pipeline has not compiled yet
+        Unresolved,
+        Inactive,
+        Active,
+    };
+
+    // takes the location of the manifest resource of the same name, and the input attachment type for a Texture2D the
+    // shader reads as one. aborts where the manifest resource's kind or arrayness contradicts the C++ declaration.
+    void Activate(const RHIShader &shader, const RHIShaderManifest::Resource &resource);
+
+    RHIShaderResourceReflection decl_;
+    State state_ = State::Unresolved;
     RHIResource *resource_ = nullptr;
     std::optional<size_t> resource_id_;
     RHIShaderResourceSet *parent_set_ = nullptr;
@@ -232,42 +243,34 @@ public:
     }
 };
 
-// a resource set is a group of shader resources that share the same set id
-// it is an abstraction for VkDescriptorSet
+// the active bindings of every stage of a pipeline that share one descriptor set (a VkDescriptorSet), sorted by
+// binding number. binding numbers may have gaps, and a set may be empty.
 class RHIShaderResourceSet
 {
 public:
+    struct Entry
+    {
+        uint32_t binding;
+        // one per stage whose shader uses the binding number, all of the same name and type
+        std::vector<RHIShaderResourceBinding *> stage_bindings;
+
+        // the binding of the first stage, which stands for all of them
+        [[nodiscard]] const RHIShaderResourceBinding *GetBinding() const
+        {
+            return stage_bindings.front();
+        }
+    };
+
+    // adds an active binding at its binding number. another stage's binding at that number shares its entry, and
+    // aborts unless it has the same name and type.
+    void AddBinding(RHIShaderResourceBinding *binding);
+
     void MarkResourceDirty()
     {
         resource_dirty_ = true;
     }
 
-    void SetBinding(unsigned slot, RHIShaderResourceBinding *binding)
-    {
-        if (!binding)
-        {
-            return;
-        }
-
-        if (bindings_.size() < slot + 1)
-        {
-            bindings_.resize(slot + 1);
-        }
-
-        bindings_[slot] = binding;
-        binding->SetParentSet(this);
-    }
-
-    void MergeWith(const RHIShaderResourceSet &other)
-    {
-        bindings_.resize(std::max(bindings_.size(), other.bindings_.size()));
-
-        for (auto binding_id = 0u; binding_id < other.bindings_.size(); binding_id++)
-        {
-            SetBinding(binding_id, other.bindings_[binding_id]);
-        }
-    }
-
+    // aborts where an entry has no resource bound, or its stage bindings hold different resources
     [[nodiscard]] uint32_t GetResourceHash() const
     {
         if (resource_dirty_)
@@ -284,9 +287,9 @@ public:
         return layout_hash_;
     }
 
-    [[nodiscard]] const auto &GetBindings() const
+    [[nodiscard]] const std::vector<Entry> &GetEntries() const
     {
-        return bindings_;
+        return entries_;
     }
 
     void UpdateLayoutHash();
@@ -300,44 +303,34 @@ private:
 
     uint32_t layout_hash_ = 0;
 
-    std::vector<RHIShaderResourceBinding *> bindings_;
+    std::vector<Entry> entries_;
 };
 
-// a resource table contains info of all resources used by a shader, including:
-// 1. the logical layout identified by (set id, binding id)
-// 2. the actual bound resource at each slot
+// the C++ declarations of every resource a shader may use. its typed binding members are the API to bind resources.
 class RHIShaderResourceTable
 {
 public:
     virtual ~RHIShaderResourceTable() = default;
 
-    [[nodiscard]] const std::vector<RHIShaderResourceSet> &GetResourceSets() const
-    {
-        return resource_sets_;
-    }
-
-    [[nodiscard]] const auto &GetBindingMap() const
-    {
-        return binding_map_;
-    }
-
+    // every binding the table declares, active or not
     [[nodiscard]] const auto &GetBindings() const
     {
         return bindings_;
     }
 
-    // a `variant` compiles out the resources of the code its define disables, so only a shader's base variant warns
-    // about resources missing from the compiled shader
-    void Initialize(bool variant);
+    // resolves every binding against the manifest of `shader`, the loaded shader its pipeline compiles. aborts on a
+    // manifest resource the table does not declare.
+    void Initialize(const RHIShader &shader);
 
-    void RegisterShaderResourceReflection(RHIShaderResourceBinding *binding, RHIShaderResourceReflection *decl);
+    void RegisterBinding(RHIShaderResourceBinding *binding)
+    {
+        bindings_.push_back(binding);
+    }
 
-protected:
+private:
     bool initialized_ = false;
 
     std::vector<RHIShaderResourceBinding *> bindings_;
-    std::vector<RHIShaderResourceSet> resource_sets_;
-    std::unordered_map<std::string_view, RHIShaderResourceBinding *> binding_map_;
 };
 
 // a resource bound through a binding member of a ResourceTable type instead of into one table: it binds into every
@@ -377,11 +370,6 @@ public:
 
     [[nodiscard]] virtual std::unique_ptr<RHIShaderResourceTable> CreateShaderResourceTable() const = 0;
 
-    [[nodiscard]] const std::string &GetEntryPoint() const
-    {
-        return entry_point_;
-    }
-
     [[nodiscard]] const std::string &GetName() const
     {
         return name_;
@@ -403,16 +391,14 @@ protected:
     RHIShaderStage stage_;
     std::string name_;
     std::string path_;
-    std::string entry_point_;
 };
 
-#define REGISTGER_SHADER(class_name, stage, path, entry_point)                                                         \
+#define REGISTGER_SHADER(class_name, stage, path)                                                                      \
 private:                                                                                                               \
     class_name()                                                                                                       \
     {                                                                                                                  \
         stage_ = stage;                                                                                                \
         path_ = path;                                                                                                  \
-        entry_point_ = entry_point;                                                                                    \
         name_ = #class_name;                                                                                           \
     }                                                                                                                  \
                                                                                                                        \
@@ -481,22 +467,29 @@ public:
         return shader_info_;
     }
 
-    [[nodiscard]] bool IsVariant() const
-    {
-        return !variant_.empty();
-    }
-
     // the path of the compiled variant without its extension
     [[nodiscard]] std::string GetCompiledPath() const
     {
         return variant_.empty() ? shader_info_->GetPath() : shader_info_->GetPath() + "." + variant_;
     }
 
+    [[nodiscard]] const RHIShaderManifest &GetManifest() const
+    {
+        ASSERT(IsValid());
+        return manifest_;
+    }
+
+    // loads the compiled variant and its manifest
     virtual void Load() = 0;
 
 protected:
+    // reads the manifest the shader compiler wrote next to the compiled variant, whose file name extension is
+    // `extension`
+    void LoadManifest(std::string_view extension);
+
     const RHIShaderInfo *shader_info_;
     std::string variant_;
+    RHIShaderManifest manifest_;
     bool loaded_ = false;
 };
 } // namespace sparkle

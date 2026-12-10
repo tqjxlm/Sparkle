@@ -8,16 +8,12 @@
 #include "MetalRayTracing.h"
 #include "MetalResourceArray.h"
 
-#include "core/FileManager.h"
-
-#include <spirv_reflect.h>
-
 #include <algorithm>
-#include <cctype>
-#include <optional>
 
 namespace sparkle
 {
+using ResourceType = RHIShaderResourceReflection::ResourceType;
+
 static MTLCompareFunction GetMetalCompareFunction(RHIPipelineState::DepthTestState test_op)
 {
     switch (test_op)
@@ -107,241 +103,62 @@ static MTLBlendOperation GetMetalBlendOp(RHIPipelineState::BlendOp op)
     }
 }
 
-#if DESCRIPTOR_SET_AS_ARGUMENT_BUFFER
-void MetalPipelineState::SetupShaderResources(RHIShaderStage stage)
+// whether the binding takes an index in the buffer argument table, as the argument buffer of a bindless array does
+static bool TakesBufferIndex(const RHIShaderResourceBinding &binding)
 {
-    auto *resource_table = GetResourceTable(stage);
-    auto *shader = RHICast<MetalShader>(shaders_[static_cast<int>(stage)]);
-
-    shader->SetupArgumentBuffers(context->GetDevice(), argument_buffers_[static_cast<int>(stage)], resource_table);
-}
-#else
-// spirv-cross emits runtime-sized resource arrays as opaque pointers named after their
-// descriptor slot (e.g. "spvDescriptorSet2Binding0") instead of the variable name, so map
-// variable names to those aliases through SPIR-V reflection
-static std::unordered_map<std::string, std::string> LoadSpirvBindingAliases(const RHIShader *shader)
-{
-    std::unordered_map<std::string, std::string> aliases;
-
-    auto spv_code = FileManager::GetNativeFileManager()->Read(Path::Resource(shader->GetCompiledPath() + ".spv"));
-    if (spv_code.empty())
+    switch (binding.GetType())
     {
-        return aliases;
-    }
-
-    SpvReflectShaderModule module;
-    if (spvReflectCreateShaderModule(spv_code.size(), spv_code.data(), &module) != SPV_REFLECT_RESULT_SUCCESS)
-    {
-        return aliases;
-    }
-
-    uint32_t num_bindings = 0;
-    spvReflectEnumerateDescriptorBindings(&module, &num_bindings, nullptr);
-    std::vector<SpvReflectDescriptorBinding *> bindings(num_bindings);
-    spvReflectEnumerateDescriptorBindings(&module, &num_bindings, bindings.data());
-
-    for (const auto *binding : bindings)
-    {
-        if (binding->name != nullptr && binding->name[0] != '\0')
-        {
-            aliases.emplace(binding->name, "spvDescriptorSet" + std::to_string(binding->set) + "Binding" +
-                                               std::to_string(binding->binding));
-        }
-    }
-
-    spvReflectDestroyShaderModule(&module);
-
-    return aliases;
-}
-
-void MetalPipelineState::SetupShaderResources(MTLAutoreleasedRenderPipelineReflection render_reflection,
-                                              MTLAutoreleasedComputePipelineReflection compute_reflection,
-                                              RHIShaderStage stage)
-{
-    // parse reflection
-    NSArray<id<MTLBinding>> *bindings = nullptr;
-    switch (stage)
-    {
-    case RHIShaderStage::Vertex:
-        bindings = render_reflection.vertexBindings;
-        break;
-    case RHIShaderStage::Pixel:
-        bindings = render_reflection.fragmentBindings;
-        break;
-    case RHIShaderStage::Compute:
-        bindings = compute_reflection.bindings;
-        break;
+    case ResourceType::UniformBuffer:
+    case ResourceType::DynamicUniformBuffer:
+    case ResourceType::StorageBuffer:
+    case ResourceType::AccelerationStructure:
+        return true;
     default:
-        UnImplemented(stage);
-        break;
-    }
-
-    std::unordered_map<std::string, ArgumentReflection> reflection_table;
-    for (auto i = 0u; i < [bindings count]; i++)
-    {
-        id<MTLBinding> argument = [bindings objectAtIndex:i];
-
-        std::string argument_name = [argument.name cStringUsingEncoding:NSUTF8StringEncoding];
-        ArgumentReflection reflection{.binding_point = argument.index, .type = argument.type};
-
-        reflection_table.insert_or_assign(argument_name, reflection);
-
-        // slang-generated MSL mangles parameter names with a numeric suffix (e.g. "view_2")
-        auto suffix_pos = argument_name.find_last_of('_');
-        if (suffix_pos != std::string::npos && suffix_pos + 1 < argument_name.size() &&
-            std::all_of(argument_name.begin() + static_cast<long>(suffix_pos) + 1, argument_name.end(),
-                        [](char c) { return std::isdigit(c) != 0; }))
-        {
-            reflection_table.insert_or_assign(argument_name.substr(0, suffix_pos), reflection);
-        }
-    }
-
-    // remap all resources into one descriptor set with set id as 0 and binding id as argument index from reflection
-    auto *resource_table = GetResourceTable(stage);
-    const auto &shader = *RHICast<MetalShader>(shaders_[static_cast<int>(stage)]);
-    std::optional<std::unordered_map<std::string, std::string>> spirv_aliases;
-    unsigned long max_binding_point = 0;
-    for (const auto &[name, resource] : resource_table->GetBindingMap())
-    {
-        const bool is_bindless = resource->IsBindless();
-        const auto &resource_name = std::string(name) + (is_bindless ? "_" : "");
-
-        if (shader.FetchesFramebuffer(std::string(name)))
-        {
-            resource->ReflectAsInputAttachment();
-            resource->UpdateReflectionIndex(0, UINT_MAX);
-            continue;
-        }
-
-        auto found = reflection_table.find(resource_name);
-        if (found == reflection_table.end() && is_bindless)
-        {
-            if (!spirv_aliases)
-            {
-                spirv_aliases = LoadSpirvBindingAliases(&shader);
-            }
-
-            auto alias = spirv_aliases->find(std::string(name));
-            if (alias != spirv_aliases->end())
-            {
-                found = reflection_table.find(alias->second);
-            }
-        }
-
-        if (found == reflection_table.end())
-        {
-            if (!shader.IsVariant())
-            {
-                Log(Warn, "failed to find a variable reflection {}", resource_name);
-            }
-
-            resource->UpdateReflectionIndex(0, UINT_MAX);
-
-            continue;
-        }
-
-        const auto &argument = found->second;
-
-        resource->UpdateReflectionIndex(0, static_cast<uint32_t>(argument.binding_point));
-
-        max_binding_point = std::max(max_binding_point, argument.binding_point);
+        return binding.IsBindless();
     }
 }
-#endif
 
-void MetalPipelineState::BindResources(id<MTLCommandEncoder> encoder, RHIShaderStage stage)
+void MetalPipelineState::BindResources(id<MTLCommandEncoder> encoder, RHIShaderStage stage) const
 {
-#if DESCRIPTOR_SET_AS_ARGUMENT_BUFFER
-    auto render_encoder = (id<MTLRenderCommandEncoder>)encoder;
-    auto compute_encoder = (id<MTLComputeCommandEncoder>)encoder;
-
-    const auto &argument_buffers = argument_buffers_[static_cast<int>(stage)];
-    for (int set = 0; set < argument_buffers.size(); set++)
-    {
-        id<MTLBuffer> argument_buffer = argument_buffers[set].buffer;
-        switch (stage)
-        {
-        case RHIShaderStage::Vertex: {
-            [render_encoder setVertexBuffer:argument_buffer offset:0 atIndex:set];
-            [render_encoder useResources:argument_buffers[set].resources.data()
-                                   count:argument_buffers[set].resources.size()
-                                   usage:MTLResourceUsageRead
-                                  stages:MTLRenderStageVertex];
-            break;
-        }
-        case RHIShaderStage::Pixel: {
-            [render_encoder setFragmentBuffer:argument_buffer offset:0 atIndex:set];
-            [render_encoder useResources:argument_buffers[set].resources.data()
-                                   count:argument_buffers[set].resources.size()
-                                   usage:MTLResourceUsageRead
-                                  stages:MTLRenderStageFragment];
-            break;
-        }
-        case RHIShaderStage::Compute: {
-            [compute_encoder setBuffer:argument_buffer offset:0 atIndex:set];
-            [compute_encoder useResources:argument_buffers[set].resources.data()
-                                    count:argument_buffers[set].resources.size()
-                                    usage:MTLResourceUsageRead];
-        }
-        default:
-            UnImplemented(stage);
-            break;
-        }
-    }
-#else
-    for (const auto &[name, binding] : GetResourceTable(stage)->GetBindingMap())
+    for (const auto *binding : active_bindings_[static_cast<size_t>(stage)])
     {
         auto *resource = binding->GetResource();
-
-        // binding has been rewritten according to shader reflection
-        auto binding_point = binding->GetReflection()->slot;
-
-        if (binding_point == UINT_MAX)
-        {
-            // optimized out of the compiled shader (Initialize() has warned about it), or a framebuffer fetch
-            continue;
-        }
+        const auto *reflection = binding->GetReflection();
 
         if (!resource)
         {
-            Log(Error, "no resource bound to shader resource {}. did you forget to call BindResource?", name);
+            Log(Error, "no resource bound to shader resource {}. did you forget to call BindResource?",
+                reflection->name);
             DumpAndAbort();
         }
 
         if (binding->IsBindless())
         {
-            auto *resource_array = RHICast<MetalResourceArray>(resource);
-            resource_array->Bind(encoder, stage, binding_point);
+            RHICast<MetalResourceArray>(resource)->Bind(encoder, stage, reflection->binding);
+            continue;
         }
-        else
+
+        switch (binding->GetType())
         {
-            switch (binding->GetType())
-            {
-            case RHIShaderResourceReflection::ResourceType::UniformBuffer:
-            case RHIShaderResourceReflection::ResourceType::DynamicUniformBuffer:
-            case RHIShaderResourceReflection::ResourceType::StorageBuffer: {
-                RHICast<MetalBuffer>(resource)->Bind(encoder, stage, binding_point);
-                break;
-            }
-            case RHIShaderResourceReflection::ResourceType::Texture2D:
-            case RHIShaderResourceReflection::ResourceType::StorageImage2D: {
-                RHICast<MetalImageView>(resource)->Bind(encoder, stage, binding_point);
-                break;
-            }
-            case RHIShaderResourceReflection::ResourceType::Sampler: {
-                RHICast<MetalSampler>(resource)->Bind(encoder, stage, binding_point);
-                break;
-            }
-            case RHIShaderResourceReflection::ResourceType::AccelerationStructure: {
-                RHICast<MetalTLAS>(resource)->Bind(encoder, stage, binding_point);
-                break;
-            }
-            default:
-                UnImplemented(binding->GetType());
-            }
+        case ResourceType::UniformBuffer:
+        case ResourceType::DynamicUniformBuffer:
+        case ResourceType::StorageBuffer:
+            RHICast<MetalBuffer>(resource)->Bind(encoder, stage, reflection->binding);
+            break;
+        case ResourceType::Texture2D:
+        case ResourceType::StorageImage2D:
+            RHICast<MetalImageView>(resource)->Bind(encoder, stage, reflection->binding);
+            break;
+        case ResourceType::Sampler:
+            RHICast<MetalSampler>(resource)->Bind(encoder, stage, reflection->binding);
+            break;
+        case ResourceType::AccelerationStructure:
+            RHICast<MetalTLAS>(resource)->Bind(encoder, stage, reflection->binding);
+            break;
+        default:
+            UnImplemented(binding->GetType());
         }
     }
-#endif
 }
 
 void MetalGraphicsPipeline::Bind(id<MTLRenderCommandEncoder> encoder, const RHIAttachmentSignature &signature)
@@ -350,7 +167,7 @@ void MetalGraphicsPipeline::Bind(id<MTLRenderCommandEncoder> encoder, const RHIA
     [encoder setCullMode:GetMetalCullMode(rasterization_state_.cull_mode)];
     [encoder setDepthStencilState:signature.depth_unused ? unused_depth_stencil_state_ : depth_stencil_state_];
 
-    auto vertex_buffer_index = num_vertex_shader_buffers_;
+    auto vertex_buffer_index = first_vertex_buffer_index_;
     for (auto &vertex_buffer : vertex_buffers_)
     {
         auto buffer = (RHICast<MetalBuffer>(vertex_buffer))->GetResource();
@@ -365,45 +182,16 @@ void MetalGraphicsPipeline::CreatePipelineState()
 {
     ASSERT_F(attachment_signature_, "Graphics pipeline {} needs an attachment signature before Compile", GetName());
 
-    for (auto *binding : resource_table_[static_cast<int>(RHIShaderStage::Vertex)]->GetBindings())
+    for (const auto *binding : active_bindings_[static_cast<size_t>(RHIShaderStage::Vertex)])
     {
-        if (binding->GetType() == RHIShaderResourceReflection::ResourceType::UniformBuffer ||
-            binding->GetType() == RHIShaderResourceReflection::ResourceType::DynamicUniformBuffer ||
-            binding->GetType() == RHIShaderResourceReflection::ResourceType::StorageBuffer)
+        if (TakesBufferIndex(*binding))
         {
-            num_vertex_shader_buffers_++;
+            first_vertex_buffer_index_ = std::max(first_vertex_buffer_index_, binding->GetReflection()->binding + 1);
         }
     }
 
-    MTLRenderPipelineDescriptor *pipeline_state_descriptor = CreatePipelineDescriptor(*attachment_signature_);
-
-    auto *vs_resource = GetResourceTable(RHIShaderStage::Vertex);
-    auto *ps_resource = GetResourceTable(RHIShaderStage::Pixel);
-
-    MTLAutoreleasedRenderPipelineReflection reflection;
-
-    NSError *error;
-    id<MTLRenderPipelineState> pipeline_state =
-        [context->GetDevice() newRenderPipelineStateWithDescriptor:pipeline_state_descriptor
-                                                           options:MTLPipelineOptionBindingInfo
-                                                        reflection:&reflection
-                                                             error:&error];
-
-    ASSERT_F(pipeline_state, "Failed to create pipeline state {}. Error: {}", GetName(),
-             [error.localizedDescription UTF8String]);
-
-    pipeline_states_.emplace_back(*attachment_signature_, pipeline_state);
-
-#if DESCRIPTOR_SET_AS_ARGUMENT_BUFFER
-    SetupShaderResources(RHIShaderStage::Vertex);
-    SetupShaderResources(RHIShaderStage::Pixel);
-#else
-    SetupShaderResources(reflection, nullptr, RHIShaderStage::Vertex);
-    SetupShaderResources(reflection, nullptr, RHIShaderStage::Pixel);
-#endif
-
-    vs_resource->Initialize(shaders_[static_cast<int>(RHIShaderStage::Vertex)]->IsVariant());
-    ps_resource->Initialize(shaders_[static_cast<int>(RHIShaderStage::Pixel)]->IsVariant());
+    // compiles for the declared attachment signature up front
+    GetPipelineState(*attachment_signature_);
 }
 
 id<MTLRenderPipelineState> MetalGraphicsPipeline::GetPipelineState(const RHIAttachmentSignature &signature)
@@ -433,7 +221,7 @@ MTLRenderPipelineDescriptor *MetalGraphicsPipeline::CreatePipelineDescriptor(con
     pipeline_state_descriptor.vertexFunction = vertex_shader->GetFunction();
     pipeline_state_descriptor.fragmentFunction = pixel_shader->GetFunction();
 
-    pipeline_state_descriptor.vertexDescriptor = CreateVertexDescriptor(num_vertex_shader_buffers_);
+    pipeline_state_descriptor.vertexDescriptor = CreateVertexDescriptor(first_vertex_buffer_index_);
 
     for (auto i = 0u; i < MaxNumColorAttachments; ++i)
     {
@@ -512,25 +300,14 @@ void MetalComputePipeline::CreatePipelineState()
 
     SetDebugInfo(pipeline_state_descriptor, GetName());
 
-    MTLAutoreleasedComputePipelineReflection reflection;
-
     NSError *error;
     pipeline_state_ = [context->GetDevice() newComputePipelineStateWithDescriptor:pipeline_state_descriptor
-                                                                          options:MTLPipelineOptionBindingInfo
-                                                                       reflection:&reflection
+                                                                          options:MTLPipelineOptionNone
+                                                                       reflection:nil
                                                                             error:&error];
 
     ASSERT_F(pipeline_state_, "Failed to create pipeline state {}. Error: {}", GetName(),
              [error.localizedDescription UTF8String]);
-
-#if DESCRIPTOR_SET_AS_ARGUMENT_BUFFER
-    SetupShaderResources(RHIShaderStage::Compute);
-#else
-    SetupShaderResources(nullptr, reflection, RHIShaderStage::Compute);
-#endif
-
-    auto *shader_resources = GetResourceTable(RHIShaderStage::Compute);
-    shader_resources->Initialize(compute_shader->IsVariant());
 }
 
 void MetalGraphicsPipeline::CreateDepthStencilState()
@@ -549,11 +326,25 @@ void MetalGraphicsPipeline::CreateDepthStencilState()
 
 void MetalPipelineState::LoadShaders()
 {
-    for (auto &shader : shaders_)
+    for (auto stage = 0u; stage < static_cast<unsigned>(RHIShaderStage::Count); stage++)
     {
-        if (shader)
+        const auto &shader = shaders_[stage];
+        if (!shader)
         {
-            shader->Load();
+            continue;
+        }
+
+        shader->Load();
+
+        auto &resource_table = *resource_table_[stage];
+        resource_table.Initialize(*shader);
+
+        for (const auto *binding : resource_table.GetBindings())
+        {
+            if (binding->IsActive() && binding->GetType() != ResourceType::InputAttachment)
+            {
+                active_bindings_[stage].push_back(binding);
+            }
         }
     }
 }

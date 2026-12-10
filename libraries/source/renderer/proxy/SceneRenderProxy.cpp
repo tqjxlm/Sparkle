@@ -200,10 +200,20 @@ void SceneRenderProxy::Update(RHIContext *rhi, const CameraRenderProxy &camera, 
 
     RenderProxy::Update(rhi, camera, config);
 
+    if (sky_proxy_ && sky_proxy_->ConsumeDataDirty())
+    {
+        sky_changed_ = true;
+    }
+
     // any change to the scene should trigger canvas re-draw since pixel history makes no sense now
-    if (!GetPrimitiveChangeList().empty())
+    if (!GetPrimitiveChangeList().empty() || !updated_materials_.empty() || sky_changed_)
     {
         camera_->MarkPixelDirty();
+    }
+
+    for (auto *material : updated_materials_)
+    {
+        material->UploadParameters(rhi);
     }
 
     for (auto *material : new_materials_)
@@ -254,6 +264,9 @@ void SceneRenderProxy::EndUpdate(RHIContext *rhi)
     primitive_changes_.clear();
 
     new_materials_.clear();
+    updated_materials_.clear();
+    emission_changed_ = false;
+    sky_changed_ = false;
 
     auto deferred_deletion_proxies =
         std::make_shared<std::vector<std::unique_ptr<RenderProxy>>>(std::move(deleted_proxies_));
@@ -348,6 +361,7 @@ void SceneRenderProxy::RemoveRenderProxy(RenderProxy *proxy)
     if (proxy == sky_proxy_)
     {
         sky_proxy_ = nullptr;
+        sky_changed_ = true;
     }
 
     if (proxy == directional_light_)
@@ -362,6 +376,45 @@ void SceneRenderProxy::RemoveRenderProxy(RenderProxy *proxy)
     if (RemoveAtSwap(proxies_, index))
     {
         proxies_[index]->SetIndex(index);
+    }
+}
+
+RenderProxy *SceneRenderProxy::ReplaceRenderProxy(RenderProxy *old_proxy, std::unique_ptr<RenderProxy> &&proxy)
+{
+    const bool is_camera = old_proxy == camera_;
+    const bool is_sky = old_proxy == sky_proxy_;
+    const bool is_directional_light = old_proxy == directional_light_;
+
+    RemoveRenderProxy(old_proxy);
+    auto *new_proxy = AddRenderProxy(std::move(proxy));
+
+    if (is_camera)
+    {
+        SetCamera(new_proxy->As<CameraRenderProxy>());
+    }
+    if (is_sky)
+    {
+        SetSkyLight(new_proxy->As<SkyRenderProxy>());
+    }
+    if (is_directional_light)
+    {
+        SetDirectionalLight(new_proxy->As<DirectionalLightRenderProxy>());
+    }
+
+    return new_proxy;
+}
+
+void SceneRenderProxy::SetCamera(CameraRenderProxy *camera)
+{
+    if (camera_ == camera)
+    {
+        return;
+    }
+
+    camera_ = camera;
+    if (camera_)
+    {
+        camera_->MarkPixelDirty();
     }
 }
 
@@ -407,11 +460,26 @@ void SceneRenderProxy::RemoveMaterial(MaterialRenderProxy *material)
     auto material_id = material->GetRenderIndex();
     free_material_ids_.insert(material_id);
 
-    // it is possible a material is added and removed in the same frame
+    // it is possible a material is added or updated and removed in the same frame
     new_materials_.erase(material);
+    updated_materials_.erase(material);
 
     deleted_materials_.emplace_back(std::move(materials_[material_id]));
 
     material->SetIndex(UINT_MAX);
+}
+
+void SceneRenderProxy::UpdateMaterial(MaterialRenderProxy *material, const MaterialResource &material_resource)
+{
+    if (material->UpdateParameters(material_resource))
+    {
+        emission_changed_ = true;
+    }
+
+    // a material added this frame initializes its render resources from the parameters it has by then
+    if (!new_materials_.contains(material))
+    {
+        updated_materials_.insert(material);
+    }
 }
 } // namespace sparkle

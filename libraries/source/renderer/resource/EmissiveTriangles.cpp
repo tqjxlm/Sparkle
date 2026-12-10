@@ -61,7 +61,7 @@ bool EmissiveTriangles::IsEmissive(uint32_t primitive_index) const
 
 bool EmissiveTriangles::NeedsRebuild(const SceneRenderProxy &scene) const
 {
-    if (!scene.GetNewMaterialProxiesThisFrame().empty())
+    if (!scene.GetNewMaterialProxiesThisFrame().empty() || scene.HasEmissionChangedThisFrame())
     {
         return true;
     }

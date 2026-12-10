@@ -18,7 +18,7 @@ namespace sparkle
 {
 class ForwardPixelShader : public RHIShaderInfo
 {
-    REGISTGER_SHADER(ForwardPixelShader, RHIShaderStage::Pixel, "shaders/standard/forward.ps.slang", "shader_main")
+    REGISTGER_SHADER(ForwardPixelShader, RHIShaderStage::Pixel, "shaders/standard/forward.ps.slang")
 
     BEGIN_SHADER_RESOURCE_TABLE(RHIShaderResourceTable)
 
@@ -160,15 +160,15 @@ static void BindMeshResources(const RHIResourceRef<RHIPipelineState> &pso, MeshR
 
 void ForwardMeshPass::BindPassResources(const RHIResourceRef<RHIPipelineState> &pso) const
 {
-    auto view_buffer = scene_proxy_->GetCamera()->GetViewBuffer();
+    BindView(*pso, scene_proxy_->GetCamera()->GetViewBuffer().get());
 
-    auto *vs_resources = pso->GetShaderResource<StandardVertexShader>();
-    vs_resources->view().BindResource(view_buffer);
+    pso->GetShaderResource<ForwardPixelShader>()->ubo().BindResource(uniform_buffer_);
+}
 
-    auto *ps_resources = pso->GetShaderResource<ForwardPixelShader>();
-
-    ps_resources->view().BindResource(view_buffer);
-    ps_resources->ubo().BindResource(uniform_buffer_);
+void ForwardMeshPass::BindView(RHIPipelineState &pso, RHIBuffer *view_buffer) const
+{
+    pso.GetShaderResource<StandardVertexShader>()->view().BindResource(view_buffer);
+    pso.GetShaderResource<ForwardPixelShader>()->view().BindResource(view_buffer);
 }
 
 void ForwardMeshPass::HandleNewPrimitive(MeshRenderProxy *mesh_proxy, uint32_t primitive_id)

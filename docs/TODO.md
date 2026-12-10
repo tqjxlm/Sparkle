@@ -43,13 +43,11 @@ Each item waits for its first user or for a profile that justifies it.
 
 ## IO
 
-* [ ] USD export: `.usdz` / `.usdc` output (blocked on tinyusdz's experimental binary writer)
 * [ ] external data loader interface
 
 ## Cook
 
-* [ ] standalone shader compiler
-* [ ] arbitrary shader bindings: the RHI takes binding slots from the compiled shader and requires them dense per set, so the FSR passes compile at `-O0` with `-preserve-params` to keep unused resources. layouts built from the compiler's reflection, with sparse slots, would let them compile optimized; the standalone shader compiler is a natural place to emit that reflection
+* [ ] compile shaders in the cook stage instead of the build, so an uncooked package carries the Slang sources plus the [shader compiler](ShaderCompiler.md), and batch a run's jobs in one compiler process
 * [ ] drop the NRD cook's SPIR-V 1.5 to 1.4 version rewrite and its `vulkan1.1spv1.4` validation target ([cook_nrd_shaders.py](../shaders/nrd/cook/cook_nrd_shaders.py)) at the next NRD recook
 * [ ] compile `ray_trace` shaders from Slang to Metal directly and drop spirv-cross, blocked on Slang emitting invalid MSL for bindless resource arrays ([slang#11970](https://github.com/shader-slang/slang/issues/11970)) and an entry-point out-parameter ICE ([slang#11969](https://github.com/shader-slang/slang/issues/11969))
 
@@ -57,6 +55,7 @@ Each item waits for its first user or for a profile that justifies it.
 
 * [ ] modularize core libraries
 * [ ] rhi thread
+* [ ] device-local mesh buffers: `RHIBuffer::Upload` records its staging copy into the frame's command buffer, while a Vulkan BLAS builds in a one-shot submit ahead of it, so mesh buffers stay host-visible until BLAS builds record into the frame
 
 ## Known Issues
 

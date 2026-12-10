@@ -1,9 +1,11 @@
 #include "scene/component/RenderableComponent.h"
 
-#include "core/ThreadManager.h"
+#include "core/RenderProxy.h"
 #include "core/task/TaskManager.h"
 #include "renderer/proxy/SceneRenderProxy.h"
 #include "scene/Scene.h"
+
+#include <utility>
 
 namespace sparkle
 {
@@ -12,63 +14,95 @@ RenderableComponent::RenderableComponent()
     is_renderable_ = true;
 }
 
-RenderableComponent::~RenderableComponent()
-{
-    if (render_proxy_)
-    {
-        auto *scene_proxy = node_->GetScene()->GetRenderProxy();
-        ASSERT(scene_proxy);
+RenderableComponent::~RenderableComponent() = default;
 
-        TaskManager::RunInRenderThread(
-            [scene_proxy, render_proxy = render_proxy_]() { scene_proxy->RemoveRenderProxy(render_proxy); });
+void RenderableComponent::OnDetach()
+{
+    DestroyRenderProxy();
+
+    if (render_state_dirty_)
+    {
+        render_state_dirty_ = false;
+        node_->GetScene()->RemoveRenderStateChange(this);
     }
+
+    Component::OnDetach();
 }
 
 void RenderableComponent::DestroyRenderProxy()
 {
-    ASSERT(ThreadManager::IsInRenderThread());
-
     if (!render_proxy_)
     {
         return;
     }
 
-    auto *scene_proxy = node_->GetScene()->GetRenderProxy();
-    ASSERT(scene_proxy);
-
-    if (scene_proxy)
-    {
-        scene_proxy->RemoveRenderProxy(render_proxy_);
-    }
+    TaskManager::RunInRenderThread([scene_proxy = node_->GetScene()->GetRenderProxy(), proxy = render_proxy_]() {
+        scene_proxy->RemoveRenderProxy(proxy);
+    });
 
     render_proxy_ = nullptr;
 }
 
 void RenderableComponent::RecreateRenderProxy()
 {
-    ASSERT(ThreadManager::IsInRenderThread());
+    auto proxy = CreateRenderProxy();
 
-    auto *scene_proxy = node_->GetScene()->GetRenderProxy();
-    ASSERT(scene_proxy);
+    const auto transform = GetRenderTransform();
+    proxy->UpdateTransform(transform);
+    sent_transform_ = transform.GetMatrix();
 
-    DestroyRenderProxy();
+    auto *old_proxy = std::exchange(render_proxy_, proxy.get());
 
-    render_proxy_ = scene_proxy->AddRenderProxy(CreateRenderProxy());
-
-    render_proxy_->UpdateTransform(GetTransform());
+    // the render task takes ownership: every queued render task runs, also when the render thread stops
+    TaskManager::RunInRenderThread(
+        [scene_proxy = node_->GetScene()->GetRenderProxy(), old_proxy, new_proxy = proxy.release()]() {
+            std::unique_ptr<RenderProxy> owned_proxy(new_proxy);
+            if (old_proxy)
+            {
+                scene_proxy->ReplaceRenderProxy(old_proxy, std::move(owned_proxy));
+            }
+            else
+            {
+                scene_proxy->AddRenderProxy(std::move(owned_proxy));
+            }
+        });
 }
 
 void RenderableComponent::OnTransformChange()
 {
     Component::OnTransformChange();
 
-    TaskManager::RunInRenderThread([this, transform = GetTransform()]() {
-        if (!render_proxy_)
-        {
-            return;
-        }
+    MarkRenderStateDirty();
+}
 
-        render_proxy_->UpdateTransform(transform);
-    });
+void RenderableComponent::MarkRenderStateDirty()
+{
+    if (!is_attached_ || render_state_dirty_)
+    {
+        return;
+    }
+
+    render_state_dirty_ = true;
+    node_->GetScene()->AddRenderStateChange(this);
+}
+
+void RenderableComponent::CollectRenderUpdates(std::vector<std::function<void()>> &updates)
+{
+    render_state_dirty_ = false;
+
+    if (!render_proxy_)
+    {
+        return;
+    }
+
+    const auto transform = GetRenderTransform();
+    const bool transform_changed = transform.GetMatrix() != sent_transform_;
+    if (transform_changed)
+    {
+        sent_transform_ = transform.GetMatrix();
+        updates.emplace_back([proxy = render_proxy_, transform]() { proxy->UpdateTransform(transform); });
+    }
+
+    CollectAttributeUpdates(render_proxy_, transform_changed, updates);
 }
 } // namespace sparkle

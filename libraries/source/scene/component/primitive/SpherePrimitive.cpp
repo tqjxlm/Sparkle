@@ -1,6 +1,5 @@
 #include "scene/component/primitive/SpherePrimitive.h"
 
-#include "core/task/TaskManager.h"
 #include "io/Mesh.h"
 #include "renderer/proxy/SphereRenderProxy.h"
 
@@ -10,30 +9,24 @@ SpherePrimitive::SpherePrimitive() : MeshPrimitive(Mesh::GetUnitSphere())
 {
 }
 
-std::unique_ptr<RenderProxy> SpherePrimitive::CreateRenderProxy()
+std::unique_ptr<PrimitiveRenderProxy> SpherePrimitive::CreatePrimitiveRenderProxy()
 {
     auto proxy = std::make_unique<SphereRenderProxy>(raw_mesh_, node_->GetName(), local_bound_);
 
-    proxy->SetRadius(radius_);
+    proxy->SetRadius(GetRadius());
 
     return proxy;
 }
 
-void SpherePrimitive::OnTransformChange()
+void SpherePrimitive::CollectAttributeUpdates(RenderProxy *proxy, bool transform_changed,
+                                              std::vector<std::function<void()>> &updates)
 {
-    MeshPrimitive::OnTransformChange();
+    MeshPrimitive::CollectAttributeUpdates(proxy, transform_changed, updates);
 
-    // it is a sphere and we do not allow non-uniform scaling
-    // may support non-uniform scaling in the future
-    radius_ = GetLocalTransform().GetScale().maxCoeff();
-
-    TaskManager::RunInRenderThread([this, radius = radius_]() {
-        if (!GetRenderProxy())
-        {
-            return;
-        }
-
-        GetRenderProxy()->As<SphereRenderProxy>()->SetRadius(radius);
-    });
+    // the radius follows the scale, which changes only with the transform
+    if (transform_changed)
+    {
+        updates.emplace_back([proxy, radius = GetRadius()]() { proxy->As<SphereRenderProxy>()->SetRadius(radius); });
+    }
 }
 } // namespace sparkle
