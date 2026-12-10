@@ -10,7 +10,8 @@ bool CalculateDirectionalLightShadow(SurfaceAttributes surface, DirectionalLight
     float4 light_space_pos = mul(dir_light.shadow_matrix, float4(world_pos, 1.0));
     light_space_pos.xyz /= light_space_pos.w;
     float2 light_space_uv = light_space_pos.xy * 0.5f + 0.5f;
-    float light_space_depth = light_space_pos.z - dir_light.normal_bias * abs(dot(dir_light.direction, surface.normal));
+    float light_space_depth =
+        light_space_pos.z - dir_light.normal_bias * saturate(1.0f - abs(dot(dir_light.direction, surface.normal)));
     float shadow_map_depth = shadow_map.Sample(shadow_sampler, light_space_uv).r;
     // outside the shadow map reads as the far plane, so it is lit. a border color would do the same, but not every
     // device supports one
