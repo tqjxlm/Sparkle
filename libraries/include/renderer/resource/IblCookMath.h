@@ -17,41 +17,27 @@ constexpr float ShaderPi = std::numbers::pi_v<float>;
 constexpr float ShaderEps = 1e-6f;
 constexpr float ShaderInvSqrt3 = std::numbers::inv_sqrt3_v<float>;
 
-struct ShaderRandom
+inline float RadicalInverseVdC(uint32_t bits)
 {
-    uint32_t state;
+    bits = (bits << 16u) | (bits >> 16u);
+    bits = ((bits & 0x55555555u) << 1u) | ((bits & 0xAAAAAAAAu) >> 1u);
+    bits = ((bits & 0x33333333u) << 2u) | ((bits & 0xCCCCCCCCu) >> 2u);
+    bits = ((bits & 0x0F0F0F0Fu) << 4u) | ((bits & 0xF0F0F0F0u) >> 4u);
+    bits = ((bits & 0x00FF00FFu) << 8u) | ((bits & 0xFF00FF00u) >> 8u);
+    return static_cast<float>(bits) * 2.3283064365386963e-10f;
+}
 
-    ShaderRandom(uint32_t x, uint32_t y, uint32_t seed)
-    {
-        seed += x * 1664525u + y * 214013u;
-        seed ^= seed << 13u;
-        seed ^= seed >> 17u;
-        seed ^= seed << 5u;
-        state = seed;
-    }
+inline Eigen::Vector2f Hammersley(uint32_t index, uint32_t total)
+{
+    return {(static_cast<float>(index) + 0.5f) / static_cast<float>(total), RadicalInverseVdC(index)};
+}
 
-    uint32_t NextUint()
-    {
-        uint32_t prev = state;
-        state = state * 747796405u + 2891336453u;
-        uint32_t word = ((prev >> ((prev >> 28u) + 4u)) ^ prev) * 277803737u;
-        return (word >> 22u) ^ word;
-    }
-
-    float RandomUnit()
-    {
-        return static_cast<float>(NextUint()) / 4294967296.0f;
-    }
-
-    Eigen::Vector2f UnitDisk()
-    {
-        float rand = RandomUnit();
-        float theta = RandomUnit() * 2.0f * ShaderPi;
-
-        float r = std::sqrt(rand);
-        return {r * std::cos(theta), r * std::sin(theta)};
-    }
-};
+inline Eigen::Vector2f UnitDisk(float u1, float u2)
+{
+    const float theta = u2 * 2.0f * ShaderPi;
+    const float r = std::sqrt(u1);
+    return {r * std::cos(theta), r * std::sin(theta)};
+}
 
 inline float SaturateDot(const Vector3 &a, const Vector3 &b)
 {
@@ -88,7 +74,7 @@ inline float SmithGGX(float cos_o, float cos_i, float roughness)
     return 2.f * cos_o * cos_i / (ggx_o + ggx_i + ShaderEps);
 }
 
-inline Vector3 SampleMicroFacetNormal(ShaderRandom &rng, const Vector3 &w_o, float roughness)
+inline Vector3 SampleMicroFacetNormal(float u1, float u2, const Vector3 &w_o, float roughness)
 {
     float a = roughness * roughness;
 
@@ -96,9 +82,6 @@ inline Vector3 SampleMicroFacetNormal(ShaderRandom &rng, const Vector3 &w_o, flo
     {
         return {0.f, 0.f, 1.f};
     }
-
-    float u1 = rng.RandomUnit();
-    float u2 = rng.RandomUnit();
 
     Vector3 v = Vector3(w_o.x() * a, w_o.y() * a, w_o.z()).normalized();
 
@@ -117,9 +100,9 @@ inline Vector3 SampleMicroFacetNormal(ShaderRandom &rng, const Vector3 &w_o, flo
     return Vector3(a * n.x(), a * n.y(), std::max(0.f, n.z())).normalized();
 }
 
-inline Vector3 CosineWeightedHemisphereSample(ShaderRandom &rng)
+inline Vector3 CosineWeightedHemisphereSample(float u1, float u2)
 {
-    Eigen::Vector2f unit_disk = rng.UnitDisk();
+    Eigen::Vector2f unit_disk = UnitDisk(u1, u2);
 
     float z = std::sqrt(std::max(0.0f, 1.0f - unit_disk.dot(unit_disk)));
 

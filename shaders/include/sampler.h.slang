@@ -47,7 +47,7 @@ float Ndf(float cos_theta, float roughness)
     return a2 / (Pi * d * d + Eps);
 }
 
-float3 Sample(float3 w_o, float roughness)
+float3 Sample(float3 w_o, float roughness, float u1, float u2)
 {
     // VNDF sampling
 
@@ -58,9 +58,6 @@ float3 Sample(float3 w_o, float roughness)
     {
         return float3(0, 0, 1);
     }
-
-    float u1 = RandomUnit();
-    float u2 = RandomUnit();
 
     float3 v = normalize(float3(w_o.x * a, w_o.y * a, w_o.z));
 
@@ -80,6 +77,18 @@ float3 Sample(float3 w_o, float roughness)
     return normalize(float3(a * n.x, a * n.y, max(0.f, n.z)));
 }
 
+float3 Sample(float3 w_o, float roughness)
+{
+    if (roughness * roughness < Eps)
+    {
+        return float3(0, 0, 1);
+    }
+
+    float u1 = RandomUnit();
+    float u2 = RandomUnit();
+    return Sample(w_o, roughness, u1, u2);
+}
+
 float Pdf(float roughness, float3 w_o, float3 w_m)
 {
     // VNDF sampling
@@ -92,14 +101,21 @@ float Pdf(float roughness, float3 w_o, float3 w_m)
 
 namespace CosineWeightedHemisphere
 {
-float3 Sample()
+float3 Sample(float u1, float u2)
 {
-    float2 unit_disk = UnitDisk();
+    float2 unit_disk = UnitDisk(u1, u2);
 
     // Project z up to the unit hemisphere
     float z = sqrt(max(0.0f, 1.0f - dot(unit_disk, unit_disk)));
 
     return normalize(float3(unit_disk, z));
+}
+
+float3 Sample()
+{
+    float u1 = RandomUnit();
+    float u2 = RandomUnit();
+    return Sample(u1, u2);
 }
 
 float Pdf(float3 w_m)
@@ -166,6 +182,11 @@ float FresnelDielectric(float cos_theta_i, float eta_i, float eta_t)
 float3 SampleMicroFacetNormal(float3 w_o, float roughness)
 {
     return DistributionGGX::Sample(w_o, roughness);
+}
+
+float3 SampleMicroFacetNormal(float3 w_o, float roughness, float u1, float u2)
+{
+    return DistributionGGX::Sample(w_o, roughness, u1, u2);
 }
 
 #endif // SAMPLER_H_

@@ -23,7 +23,7 @@ public:
     struct UniformBufferData
     {
         Vector2Int resolution;
-        uint32_t time_seed;
+        uint32_t sample_offset;
         uint32_t max_sample;
         uint32_t sample_batch;
     };
@@ -96,7 +96,7 @@ void IBLBrdfPass::AddTo(RenderGraph &graph, unsigned samples_per_dispatch)
 
     IBLBrdfComputeShader::UniformBufferData ubo{
         .resolution = Vector2Int(ibl_image_->GetWidth(0), ibl_image_->GetHeight(0)),
-        .time_seed = sample_count_ + 1u,
+        .sample_offset = sample_count_,
         .max_sample = target_sample_count_,
         .sample_batch = batch_size,
     };

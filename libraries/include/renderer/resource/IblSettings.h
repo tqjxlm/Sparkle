@@ -9,7 +9,7 @@ namespace sparkle
 struct IblSettings
 {
     static constexpr uint32_t BrdfMapSize = 512;
-    static constexpr uint32_t DiffuseMapSize = 512;
+    static constexpr uint32_t DiffuseMapSize = 64;
     static constexpr uint32_t SpecularMapSize = 1024;
     static constexpr uint8_t SpecularMipLevelCount = 5;
     static constexpr uint32_t TargetSampleCount = 2048;

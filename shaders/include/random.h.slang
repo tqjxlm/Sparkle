@@ -18,16 +18,33 @@ float RandomUnit()
     return rand_pcg() / 4294967296.0f;
 }
 
+float2 UnitDisk(float u1, float u2)
+{
+    float theta = u2 * 2.0f * Pi;
+    float r = sqrt(u1);
+    return float2(r * cos(theta), r * sin(theta));
+}
+
 float2 UnitDisk()
 {
-    float rand = RandomUnit();
-    float theta = RandomUnit() * 2.0f * Pi;
+    float u1 = RandomUnit();
+    float u2 = RandomUnit();
+    return UnitDisk(u1, u2);
+}
 
-    float r = sqrt(rand);
-    float x = r * cos(theta);
-    float y = r * sin(theta);
+float RadicalInverseVdC(uint bits)
+{
+    bits = (bits << 16u) | (bits >> 16u);
+    bits = ((bits & 0x55555555u) << 1u) | ((bits & 0xAAAAAAAAu) >> 1u);
+    bits = ((bits & 0x33333333u) << 2u) | ((bits & 0xCCCCCCCCu) >> 2u);
+    bits = ((bits & 0x0F0F0F0Fu) << 4u) | ((bits & 0xF0F0F0F0u) >> 4u);
+    bits = ((bits & 0x00FF00FFu) << 8u) | ((bits & 0xFF00FF00u) >> 8u);
+    return float(bits) * 2.3283064365386963e-10f;
+}
 
-    return float2(x, y);
+float2 Hammersley(uint i, uint n)
+{
+    return float2((float(i) + 0.5f) / float(n), RadicalInverseVdC(i));
 }
 
 // initial random number considering the pixel position and a seed (usually time)

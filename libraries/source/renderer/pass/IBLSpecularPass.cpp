@@ -27,7 +27,7 @@ public:
     {
         Vector2Int resolution;
         uint32_t max_sample;
-        uint32_t time_seed;
+        uint32_t sample_offset;
         float roughness;
         float max_brightness;
         uint32_t sample_batch;
@@ -75,7 +75,7 @@ void IBLSpecularPass::AddTo(RenderGraph &graph, unsigned samples_per_dispatch)
         .resolution =
             Vector2Int(ibl_image_->GetWidth(current_caching_level_), ibl_image_->GetHeight(current_caching_level_)),
         .max_sample = target_sample_count_,
-        .time_seed = sample_count_ + 1u,
+        .sample_offset = sample_count_,
         .roughness = 1.f / (IblSettings::SpecularMipLevelCount - 1) * current_caching_level_,
         .max_brightness = IblSettings::MaxEnvironmentBrightness,
         .sample_batch = batch_size,

@@ -6,7 +6,7 @@
 {
     uint2 resolution;
     uint max_sample;
-    uint time_seed;
+    uint sample_offset;
     float max_brightness;
     uint sample_batch;
 }
@@ -40,9 +40,9 @@
     float3 batch_radiance = 0.f;
     for (uint sample_index = 0; sample_index < sample_batch; sample_index++)
     {
-        InitRandomBase(pixel.x, pixel.y, time_seed + sample_index);
+        float2 xi = Hammersley(sample_offset + sample_index, max_sample);
 
-        float3 local_w_i = CosineWeightedHemisphere::Sample();
+        float3 local_w_i = CosineWeightedHemisphere::Sample(xi.x, xi.y);
 
         // back to world space
         float3 w_i = normalize(TransformBasisToWorld(local_w_i, u, v, w));

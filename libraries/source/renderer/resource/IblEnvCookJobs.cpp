@@ -28,8 +28,8 @@ CookJobResult IblDiffuseCookJob::Execute()
     using ibl_cook::CosineWeightedHemisphereSample;
     using ibl_cook::GetDirectionFromCubeMapUV;
     using ibl_cook::GetLocalAxisFromNormal;
+    using ibl_cook::Hammersley;
     using ibl_cook::SampleCubeHardware;
-    using ibl_cook::ShaderRandom;
     using ibl_cook::TransformBasisToWorld;
 
     constexpr unsigned Resolution = MapSize;
@@ -58,9 +58,9 @@ CookJobResult IblDiffuseCookJob::Execute()
 
             for (unsigned sample_index = 0; sample_index < TargetSampleCount; sample_index++)
             {
-                ShaderRandom rng(x, y, 1u + sample_index);
+                const Eigen::Vector2f xi = Hammersley(sample_index, TargetSampleCount);
 
-                Vector3 local_w_i = CosineWeightedHemisphereSample(rng);
+                Vector3 local_w_i = CosineWeightedHemisphereSample(xi.x(), xi.y());
 
                 Vector3 w_i = TransformBasisToWorld(local_w_i, u, v, w).normalized();
 
@@ -121,12 +121,12 @@ CookJobResult IblSpecularCookJob::Execute()
             [this, &payload, level_offset, face_size, resolution, roughness](unsigned row_index) {
                 using ibl_cook::ClampToLength;
                 using ibl_cook::GetDirectionFromCubeMapUV;
-                using ibl_cook::SampleCubeHardware;
                 using ibl_cook::GetLocalAxisFromNormal;
+                using ibl_cook::Hammersley;
                 using ibl_cook::Reflect;
+                using ibl_cook::SampleCubeHardware;
                 using ibl_cook::SampleMicroFacetNormal;
                 using ibl_cook::ShaderEps;
-                using ibl_cook::ShaderRandom;
                 using ibl_cook::TransformBasisToWorld;
 
                 const unsigned face_id = row_index / resolution;
@@ -151,7 +151,7 @@ CookJobResult IblSpecularCookJob::Execute()
                     if (roughness * roughness < ShaderEps)
                     {
                         // SampleMicroFacetNormal returns the normal for a perfect mirror without
-                        // consuming randomness, so every sample is this one value. accumulate the
+                        // using the sample coordinates, so every sample is this one value. accumulate the
                         // same way the shader does to keep float rounding identical.
                         Vector3 env_sample =
                             ClampToLength(SampleCubeHardware(*env_map_, w_n), IblSettings::MaxEnvironmentBrightness);
@@ -164,9 +164,9 @@ CookJobResult IblSpecularCookJob::Execute()
                     {
                         for (unsigned sample_index = 0; sample_index < TargetSampleCount; sample_index++)
                         {
-                            ShaderRandom rng(x, y, 1u + sample_index);
+                            const Eigen::Vector2f xi = Hammersley(sample_index, TargetSampleCount);
 
-                            Vector3 local_w_m = SampleMicroFacetNormal(rng, local_w_o, roughness);
+                            Vector3 local_w_m = SampleMicroFacetNormal(xi.x(), xi.y(), local_w_o, roughness);
                             Vector3 local_w_i = Reflect(-local_w_o, local_w_m);
 
                             if (local_w_i.z() < ShaderEps)
