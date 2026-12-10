@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 
 namespace sparkle
 {
@@ -154,6 +155,22 @@ class TextureCompressionTest : public TestCase
         const auto &decoded = compressed->EnsureDecoded();
         success &= Expect(decoded.IsValid() && decoded.GetFormat() == source.GetFormat(),
                           (label + ": decode restores the source format").c_str());
+        success &= Expect(decoded.GetMipCount() == compressed->GetMipCount(),
+                          (label + ": EnsureDecoded preserves the full mip chain").c_str());
+        size_t mip_offset = 0;
+        bool mips_match = true;
+        for (auto mip = 0u; mip < compressed->GetMipCount(); mip++)
+        {
+            const Image2D expected_mip = TextureCompression::Decode(*compressed, mip);
+            if (std::memcmp(decoded.GetRawData() + mip_offset, expected_mip.GetRawData(),
+                            expected_mip.GetStorageSize()) != 0)
+            {
+                mips_match = false;
+                break;
+            }
+            mip_offset += expected_mip.GetStorageSize();
+        }
+        success &= Expect(mips_match, (label + ": EnsureDecoded mip bytes match per-mip Decode").c_str());
 
         auto fresh = TextureCompression::CreateImageFromPayload(payload, "texture_compression_copy");
         const Image2D copy = *fresh; // NOLINT(performance-unnecessary-copy-initialization)
@@ -203,10 +220,19 @@ class TextureCompressionTest : public TestCase
             return false;
         }
 
+        const auto &decoded_chain = compressed->EnsureDecoded();
+        success &= Expect(decoded_chain.IsValid() && decoded_chain.GetMipCount() == compressed->GetMipCount(),
+                          (label + ": EnsureDecoded preserves odd-dimension mip chain").c_str());
+
         constexpr double CodecTolerance = 0.01;
+        size_t chain_offset = GetImageMipByteSize(decoded_chain.GetFormat(), width, height);
         for (auto mip = 1u; mip < compressed->GetMipCount(); mip++)
         {
             const auto decoded = TextureCompression::Decode(*compressed, mip);
+            success &= Expect(std::memcmp(decoded_chain.GetRawData() + chain_offset, decoded.GetRawData(),
+                                          decoded.GetStorageSize()) == 0,
+                              (label + " " + std::to_string(mip) + ": EnsureDecoded matches per-mip Decode").c_str());
+            chain_offset += decoded.GetStorageSize();
             const size_t pixel_count = static_cast<size_t>(decoded.GetWidth()) * decoded.GetHeight();
             double red = 0.0;
             double green = 0.0;
@@ -277,6 +303,27 @@ class TextureCompressionTest : public TestCase
                           (std::string(label) + ": decode is valid").c_str());
         success &= Expect(direct_sample == decoded.AccessPixel(Width / 2, Height / 2).head<3>(),
                           (std::string(label) + ": direct pixel access uses the decoded view").c_str());
+
+        const unsigned mip1_width = std::max(Width >> 1u, 1u);
+        const unsigned mip1_height = std::max(Height >> 1u, 1u);
+        Image2D mip1_source(mip1_width, mip1_height, PixelFormat::RGBAFloat16);
+        for (unsigned y = 0; y < mip1_height; y++)
+        {
+            for (unsigned x = 0; x < mip1_width; x++)
+            {
+                mip1_source.SetPixel(x, y, Vector3{1.f, 2.f, 3.f});
+            }
+        }
+        auto chain_bytes = bytes;
+        const auto mip1_bytes = TextureCompression::EncodeHdrFace(mip1_source, target);
+        chain_bytes.insert(chain_bytes.end(), mip1_bytes.begin(), mip1_bytes.end());
+        const Image2D chain(Width, Height, target, 2, chain_bytes, "hdr_chain_test");
+        const auto &decoded_chain = chain.EnsureDecoded();
+        const Image2D decoded_mip1 = TextureCompression::Decode(chain, 1);
+        success &= Expect(decoded_chain.GetMipCount() == 2 && decoded_chain.GetFormat() == PixelFormat::RGBAFloat16 &&
+                              std::memcmp(decoded_chain.GetRawData() + decoded.GetStorageSize(),
+                                          decoded_mip1.GetRawData(), decoded_mip1.GetStorageSize()) == 0,
+                          (std::string(label) + ": EnsureDecoded preserves the HDR mip chain").c_str());
 
         double abs_error = 0.0;
         double signal = 0.0;
