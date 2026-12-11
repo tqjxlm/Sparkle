@@ -7,6 +7,7 @@
 
 #include <charconv>
 #include <fast_float/fast_float.h>
+#include <format>
 #include <nlohmann/json.hpp>
 
 namespace sparkle
@@ -18,9 +19,13 @@ ConfigValueBase::ConfigValueBase(const char *name, const char *help, const char 
     ConfigManager::Instance().Register(*this);
 }
 
-void ConfigValueBase::PrintLoading(const std::string &previous_value) const
+void ConfigValueBase::LogChange(const std::string &previous_value, std::string_view reason) const
 {
-    Log(Info, "Loaded config {}: {}->{}", GetName(), previous_value, ToString());
+    auto new_value = ToString();
+    if (new_value != previous_value)
+    {
+        Log(Info, "config {}: {} -> {} (by {})", GetName(), previous_value, new_value, reason);
+    }
 }
 
 template <AllowedConfigType T>
@@ -51,11 +56,11 @@ template <AllowedConfigType T> bool ConfigValue<T>::FromJsonInternal(const nlohm
     return true;
 }
 
-template <AllowedConfigType T> void ConfigValue<T>::Set(T new_value)
+template <AllowedConfigType T> void ConfigValue<T>::Set(T new_value, std::string_view reason)
 {
-    Log(Info, "runtime config change. {}: {}->{}", GetName(), value_, new_value);
-
-    value_ = new_value;
+    auto previous_value = ToString();
+    value_ = std::move(new_value);
+    LogChange(previous_value, reason);
 
     if (on_change_callback_)
     {
@@ -74,7 +79,7 @@ template <> bool ConfigValue<bool>::FromStringInternal(const std::string &value_
     {
         value_ = true;
     }
-    else if (value_string == "false" || value_string == "False" || value_string == "FALSE" || value_string == "1")
+    else if (value_string == "false" || value_string == "False" || value_string == "FALSE" || value_string == "0")
     {
         value_ = false;
     }
@@ -143,7 +148,7 @@ template <> std::string ConfigValue<uint32_t>::ToString() const
 
 template <> std::string ConfigValue<float>::ToString() const
 {
-    return std::to_string(value_);
+    return std::format("{}", value_);
 }
 
 template <> std::string ConfigValue<std::string>::ToString() const

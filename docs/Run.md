@@ -35,6 +35,7 @@ The app sees three kinds of files: packaged files (assets), internal files (runt
 | Android  | `/sdcard/Android/data/io.tqjxlm.sparkle/files/` (use `adb` to access)                                              |
 
 * `logs/output.log` holds the latest run's log, next to backups of earlier runs. Command-line runs also log to the console.
+* The log reports at info level what a user can act on: each cvar change with its source (e.g. `config max_spp: 512 -> 1024 (by ui)`), each cook artifact miss that cooks at runtime, and app status such as lifecycle stages and their timings, render thread state, platform window events, swap chain setup and enabled Vulkan extensions. Developer detail logs at debug level, compiled out of Release builds unless `LOG_DEBUG_IN_RELEASE` in [Logger.h](../libraries/include/core/Logger.h) is set to 1.
 * `config/config.json` is the user config.
 * `screenshots/` receives screenshots and render graph dumps.
 

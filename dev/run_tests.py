@@ -148,27 +148,24 @@ def snapshot_logs(framework):
 
 def cook_gate(framework, previous_sizes):
     sys.path.insert(0, os.path.join(REPO, "dev"))
-    from cook_log import count_cook_activity
+    from cook_log import count_runtime_cooks
 
     logs = glob.glob(log_pattern(framework))
     if not logs:
         return False, "no app logs found"
 
     cooked = 0
-    hits = 0
     for log in logs:
         offset = previous_sizes.get(log, 0)
         if os.path.getsize(log) < offset:
             offset = 0
         with open(log, errors="replace") as log_file:
             log_file.seek(offset)
-            log_hits, log_cooked = count_cook_activity(log_file)
-            hits += log_hits
-            cooked += log_cooked
+            cooked += count_runtime_cooks(log_file)
 
     if cooked:
         return False, f"{cooked} on-the-fly cook(s): the packaged cooked content was not used"
-    return True, f"{hits} cook artifact hits, no on-the-fly cooking"
+    return True, "no on-the-fly cooking"
 
 
 def run_step(name, command):

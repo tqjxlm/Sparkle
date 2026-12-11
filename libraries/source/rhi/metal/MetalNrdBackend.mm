@@ -120,7 +120,7 @@ bool MetalNrdBackend::AddPipeline(const CookedPipeline &pipeline)
     nrd_pipeline.sampler_indices = pipeline.sampler_indices;
     nrd_pipeline.constant_buffer_index = pipeline.constant_buffer_index;
 
-    Log(Info, "MetalNrdBackend: [{:2}] SRV={} UAV={} samplers={} cb_idx={}", pipelines_.size(),
+    Log(Debug, "MetalNrdBackend: [{:2}] SRV={} UAV={} samplers={} cb_idx={}", pipelines_.size(),
         nrd_pipeline.srv_texture_indices.size(), nrd_pipeline.uav_texture_indices.size(),
         nrd_pipeline.sampler_indices.size(), nrd_pipeline.constant_buffer_index);
 
@@ -162,7 +162,7 @@ void MetalNrdBackend::AllocateResources(const PoolTexture *permanent, uint32_t p
     constant_buffer_ = [device_ newBufferWithLength:(constant_slot_size_ * constant_slot_count_)
                                             options:MTLResourceStorageModeShared];
 
-    Log(Info, "MetalNrdBackend: {}+{} pool textures, {} samplers, cb {}B", permanent_count, transient_count,
+    Log(Debug, "MetalNrdBackend: {}+{} pool textures, {} samplers, cb {}B", permanent_count, transient_count,
         sampler_count, constant_buffer_size);
 }
 
@@ -180,7 +180,7 @@ void MetalNrdBackend::ResizePools(uint32_t width, uint32_t height)
         }
     }
 
-    Log(Info, "MetalNrdBackend: pool textures at {}x{}", width, height);
+    Log(Debug, "MetalNrdBackend: pool textures at {}x{}", width, height);
 }
 
 void MetalNrdBackend::RunDispatches(RHICommandContext &command_context, const Dispatch *dispatches, uint32_t count)

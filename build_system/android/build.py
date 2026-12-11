@@ -564,15 +564,15 @@ def run_test_case(args):
 
 def report_cook_activity(log_path):
     sys.path.insert(0, os.path.join(REPO_ROOT, "dev"))
-    from cook_log import count_cook_activity
+    from cook_log import count_runtime_cooks
 
     with open(log_path, errors="replace") as log_file:
-        hits, cooked = count_cook_activity(log_file)
+        cooked = count_runtime_cooks(log_file)
     if cooked:
         print(f"WARNING: {cooked} on-the-fly cook(s): the installed package"
               " did not provide this content pre-cooked")
     else:
-        print(f"{hits} cook artifact hit(s), no on-the-fly cooking")
+        print("no on-the-fly cooking")
 
 
 def run_on_device(args):

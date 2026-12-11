@@ -16,7 +16,7 @@ void ThreadManager::RegisterRenderThread()
 
     std::stringstream ss;
     ss << std::this_thread::get_id();
-    Log(Info, "render thread id: {}", ss.str());
+    Log(Debug, "render thread id: {}", ss.str());
 
     thread_name = "RenderThread";
     SetCurrentThreadName(thread_name);
@@ -29,7 +29,7 @@ void ThreadManager::RegisterMainThread()
 
     std::stringstream ss;
     ss << std::this_thread::get_id();
-    Log(Info, "main thread id: {}", ss.str());
+    Log(Debug, "main thread id: {}", ss.str());
 
     thread_name = "MainThread";
     SetCurrentThreadName(thread_name);
@@ -39,7 +39,7 @@ void ThreadManager::PrintCurrentThreadInfo()
 {
     std::stringstream ss;
     ss << std::this_thread::get_id();
-    Log(Info, "current thread: id {}. name {}.", ss.str(), thread_name);
+    Log(Debug, "current thread: id {}. name {}.", ss.str(), thread_name);
 }
 
 void ThreadManager::UnregisterRenderThread()

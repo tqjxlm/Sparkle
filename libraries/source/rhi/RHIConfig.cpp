@@ -44,7 +44,7 @@ void RHIConfig::Validate()
     {
         Log(Warn, "Only Metal is support on Apple platform. Use Metal instead.");
         api_platform = RHIConfig::ApiPlatform::Metal;
-        config_rhi.Set(Enum2Str<RHIConfig::ApiPlatform>(api_platform));
+        config_rhi.Set(Enum2Str<RHIConfig::ApiPlatform>(api_platform), "validation");
     }
 #endif
 
@@ -57,7 +57,7 @@ void RHIConfig::Validate()
     if (!support_pre_transform && enable_pre_transform)
     {
         Log(Warn, "Pretransform is only supported on android vulkan. Disabling.");
-        config_pre_transform.Set(false);
+        config_pre_transform.Set(false, "validation");
         enable_pre_transform = false;
     }
 }

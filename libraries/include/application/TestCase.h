@@ -4,6 +4,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <format>
 #include <functional>
 #include <memory>
 #include <string>
@@ -33,6 +34,11 @@ public:
     [[nodiscard]] const std::string &GetName() const
     {
         return name_;
+    }
+
+    [[nodiscard]] std::string GetConfigChangeReason() const
+    {
+        return std::format("test case '{}'", name_);
     }
 
 protected:

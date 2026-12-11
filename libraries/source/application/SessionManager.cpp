@@ -23,6 +23,7 @@ constexpr const char *SessionConfigKey = "config";
 constexpr const char *SessionCameraKey = "camera";
 constexpr const char *SessionVersionKey = "version";
 constexpr int SessionVersion = 1;
+constexpr const char *SessionReason = "session";
 
 bool ReadVector3(const nlohmann::json &value, Vector3 &out)
 {
@@ -131,7 +132,7 @@ void ApplyConfigJson(const nlohmann::json &config_json, bool respect_args)
 
             if (respect_args && ConfigManager::Instance().IsFromArgs(name))
             {
-                Log(Info, "Session config {} skipped: set by command line.", name);
+                Log(Debug, "Session config {} skipped: set by command line.", name);
                 continue;
             }
 
@@ -156,8 +157,7 @@ void ApplyConfigJson(const nlohmann::json &config_json, bool respect_args)
 
                 if (config->GetValueAs<bool>() != new_value)
                 {
-                    Log(Debug, "Session config override {}: {}->{}", name, config->GetValueAs<bool>(), new_value);
-                    config->SetValueAs<bool>(new_value);
+                    config->SetValueAs<bool>(new_value, SessionReason);
                 }
             }
             break;
@@ -170,8 +170,7 @@ void ApplyConfigJson(const nlohmann::json &config_json, bool respect_args)
                 const auto new_value = static_cast<uint32_t>(value.get<double>());
                 if (config->GetValueAs<uint32_t>() != new_value)
                 {
-                    Log(Debug, "Session config override {}: {}->{}", name, config->GetValueAs<uint32_t>(), new_value);
-                    config->SetValueAs<uint32_t>(new_value);
+                    config->SetValueAs<uint32_t>(new_value, SessionReason);
                 }
             }
             break;
@@ -181,9 +180,7 @@ void ApplyConfigJson(const nlohmann::json &config_json, bool respect_args)
                     Log(Warn, "Session config {} type mismatch (expected float).", name);
                     continue;
                 }
-                const auto new_value = value.get<float>();
-                Log(Debug, "Session config restore {}: {}", name, new_value);
-                config->SetValueAs<float>(new_value);
+                config->SetValueAs<float>(value.get<float>(), SessionReason);
             }
             break;
             case ConfigValueBase::String: {
@@ -195,9 +192,7 @@ void ApplyConfigJson(const nlohmann::json &config_json, bool respect_args)
                 const auto new_value = value.get<std::string>();
                 if (config->GetValueAs<std::string>() != new_value)
                 {
-                    Log(Debug, "Session config override {}: {}->{}", name, config->GetValueAs<std::string>(),
-                        new_value);
-                    config->SetValueAs<std::string>(new_value);
+                    config->SetValueAs<std::string>(new_value, SessionReason);
                 }
             }
             break;

@@ -5,6 +5,7 @@
 #include <nlohmann/json_fwd.hpp>
 
 #include <functional>
+#include <string_view>
 #include <unordered_map>
 
 namespace sparkle
@@ -62,32 +63,30 @@ public:
 
     template <class T> [[nodiscard]] T GetValueAs() const;
 
-    template <class T> void SetValueAs(const T &value);
+    template <class T> void SetValueAs(const T &value, std::string_view reason);
 
 private:
-    bool FromString(const std::string &value_string)
+    bool FromString(const std::string &value_string, std::string_view reason)
     {
         auto previous_value = ToString();
         if (FromStringInternal(value_string))
         {
-            PrintLoading(previous_value);
+            LogChange(previous_value, reason);
             return true;
         }
         return false;
     }
 
-    bool FromJson(const nlohmann::json &json_file)
+    bool FromJson(const nlohmann::json &json_file, std::string_view reason)
     {
         auto previous_value = ToString();
         if (FromJsonInternal(json_file))
         {
-            PrintLoading(previous_value);
+            LogChange(previous_value, reason);
             return true;
         }
         return false;
     }
-
-    void PrintLoading(const std::string &previous_value) const;
 
     virtual bool FromStringInternal(const std::string &value_string) = 0;
 
@@ -104,6 +103,8 @@ private:
     ConfigType type_;
 
 protected:
+    void LogChange(const std::string &previous_value, std::string_view reason) const;
+
     bool is_loaded_ = false;
 
     friend class ConfigManager;
@@ -123,7 +124,7 @@ public:
         return value_;
     }
 
-    void Set(T new_value);
+    void Set(T new_value, std::string_view reason);
 
     static ConfigType GetType();
 
@@ -160,10 +161,10 @@ template <class T> T ConfigValueBase::GetValueAs() const
     return static_cast<const ConfigValue<T> *>(this)->Get();
 }
 
-template <class T> void ConfigValueBase::SetValueAs(const T &value)
+template <class T> void ConfigValueBase::SetValueAs(const T &value, std::string_view reason)
 {
     ASSERT_EQUAL(type_, ConfigValue<T>::GetType());
-    static_cast<ConfigValue<T> *>(this)->Set(value);
+    static_cast<ConfigValue<T> *>(this)->Set(value, reason);
 }
 
 #ifndef IMPLEMENT_CONFIG_VALUE

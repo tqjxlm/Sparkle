@@ -95,6 +95,8 @@ private:
 
     std::unique_ptr<nlohmann::json> json_file_;
 
+    const char *json_file_reason_ = nullptr;
+
     friend ConfigValueBase;
 };
 } // namespace sparkle

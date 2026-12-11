@@ -96,7 +96,7 @@ void IBLSpecularPass::AddTo(RenderGraph &graph, unsigned samples_per_dispatch)
 
     if (sample_count_ == target_sample_count_)
     {
-        Log(Info, "Finished caching ibl specular level {}", current_caching_level_);
+        Log(Debug, "Finished caching ibl specular level {}", current_caching_level_);
 
         if (current_caching_level_ + 1 == IblSettings::SpecularMipLevelCount)
         {

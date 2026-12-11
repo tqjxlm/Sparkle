@@ -11,6 +11,7 @@
 namespace sparkle
 {
 static const char *config_path = "config/config.json";
+static constexpr const char *CommandLineReason = "command line";
 
 ConfigManager::ConfigManager() = default;
 
@@ -34,23 +35,29 @@ void ConfigManager::LoadFromFile(bool generated)
 {
     using json = nlohmann::json;
 
-    const auto &raw_data = generated ? FileManager::GetNativeFileManager()->Read(Path::External(config_path))
-                                     : FileManager::GetNativeFileManager()->Read(Path::Resource(config_path));
+    auto *file_manager = FileManager::GetNativeFileManager();
+    const auto path = generated ? Path::External(config_path) : Path::Resource(config_path);
+    const char *reason = generated ? "runtime config file" : "packaged config file";
 
-    json data = json::parse(raw_data, nullptr, false);
-    if (data.empty() || data.is_discarded())
+    // the runtime config file exists only once a run has saved it
+    if (generated && !file_manager->Exists(path))
     {
-        Log(Info, "Config file parse failed. Will not use {} config file.", generated ? "runtime" : "packaged");
         return;
     }
 
-    Log(Info, "Parsing configs from config file: {}", generated ? "runtime" : "packaged");
+    json data = json::parse(file_manager->Read(path), nullptr, false);
+    if (data.empty() || data.is_discarded())
+    {
+        Log(Warn, "{} parse failed. Not using it.", reason);
+        return;
+    }
 
     json_file_ = std::make_unique<json>(data);
+    json_file_reason_ = reason;
 
     for (auto &[name, config] : registered_configs_)
     {
-        config.FromJson(data);
+        config.FromJson(data, reason);
     }
 }
 
@@ -60,8 +67,6 @@ void ConfigManager::LoadFromArgs()
     {
         return;
     }
-
-    Log(Info, "Parsing configs from args");
 
     argparser_ = std::make_unique<argparse::ArgumentParser>("");
 
@@ -77,7 +82,7 @@ void ConfigManager::LoadFromArgs()
         const auto &value_string = argparser_->present(AsArgumentName(config.GetName()));
         if (value_string)
         {
-            config.FromString(value_string.value());
+            config.FromString(value_string.value(), CommandLineReason);
         }
     }
 }
@@ -130,7 +135,7 @@ void ConfigManager::Load(ConfigValueBase &config)
 {
     if (json_file_)
     {
-        config.FromJson(*json_file_);
+        config.FromJson(*json_file_, json_file_reason_);
     }
 
     if (argparser_)
@@ -138,7 +143,7 @@ void ConfigManager::Load(ConfigValueBase &config)
         const auto &value_string = argparser_->present(AsArgumentName(config.GetName()));
         if (value_string)
         {
-            config.FromString(value_string.value());
+            config.FromString(value_string.value(), CommandLineReason);
         }
     }
 }

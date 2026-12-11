@@ -44,7 +44,7 @@ static void UpdateSceneConfig(const Path &asset_path)
 
     if (scene_config->Get() != new_value)
     {
-        scene_config->Set(new_value);
+        scene_config->Set(new_value, "scene load");
     }
 }
 
