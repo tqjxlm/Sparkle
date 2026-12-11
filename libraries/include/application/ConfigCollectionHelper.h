@@ -10,12 +10,6 @@ namespace sparkle
 {
 struct ConfigCollectionHelper
 {
-    template <class T>
-    static void LogConfigChange(const std::string &config_name, const T &old_value, const T &new_value)
-    {
-        Log(Info, "on config change. {}: {}->{}.", config_name, old_value, new_value);
-    }
-
     template <EnumType T> static void AddConfigToUi(ConfigValue<std::string> &config)
     {
         // only dynamic config can be changed at runtime
@@ -34,7 +28,7 @@ struct ConfigCollectionHelper
                 std::string mode_name{mode.second};
                 if (ImGui::Selectable(mode_name.c_str(), is_selected))
                 {
-                    config.SetValueAs(mode_name);
+                    config.SetValueAs(mode_name, "ui");
                 }
 
                 if (is_selected)
@@ -66,7 +60,7 @@ struct ConfigCollectionHelper
             {
                 if (on != config.GetValueAs<bool>())
                 {
-                    config.SetValueAs(on);
+                    config.SetValueAs(on, "ui");
                 }
             }
             ImGui::PopStyleVar();
@@ -76,7 +70,7 @@ struct ConfigCollectionHelper
             auto value = config.GetValueAs<float>();
             if (ImGui::DragFloat(gui_helper::LabelPrefix(config.GetName()).c_str(), &value, 0.01f))
             {
-                config.SetValueAs(value);
+                config.SetValueAs(value, "ui");
             }
         }
         break;
@@ -86,7 +80,7 @@ struct ConfigCollectionHelper
             if (ImGui::DragInt(gui_helper::LabelPrefix(config.GetName()).c_str(), &value, 0.1f, 0, 1 << 16, "%d",
                                ImGuiSliderFlags_AlwaysClamp))
             {
-                config.SetValueAs(static_cast<uint32_t>(value));
+                config.SetValueAs(static_cast<uint32_t>(value), "ui");
             }
         }
         break;
@@ -104,8 +98,6 @@ struct ConfigCollectionHelper
             {
                 return;
             }
-
-            LogConfigChange(cfg.GetName(), value, cfg.Get());
 
             value = cfg.Get();
 
@@ -138,8 +130,6 @@ struct ConfigCollectionHelper
             {
                 return;
             }
-
-            LogConfigChange(cfg.GetName(), Enum2Str(value), cfg.Get().c_str());
 
             value = new_value;
 

@@ -123,17 +123,17 @@ class RunTestsCommandTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             log = os.path.join(directory, "sparkle.log")
             with open(log, "w") as log_file:
-                log_file.write("] cooking stale artifact\n")
+                log_file.write("cook artifact miss, cooking stale: artifact\n")
             previous_sizes = {log: os.path.getsize(log)}
             with open(log, "a") as log_file:
-                log_file.write("cook artifact hit\n")
+                log_file.write("later log\n")
 
             with patch.object(run_tests, "log_pattern",
                               return_value=os.path.join(directory, "*.log")):
                 passed, detail = run_tests.cook_gate("glfw", previous_sizes)
 
         self.assertTrue(passed)
-        self.assertIn("1 cook artifact hits", detail)
+        self.assertEqual("no on-the-fly cooking", detail)
 
     def test_cook_gate_rejects_runtime_cooking(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -142,7 +142,7 @@ class RunTestsCommandTest(unittest.TestCase):
                 log_file.write("initial log\n")
             previous_sizes = {log: os.path.getsize(log)}
             with open(log, "a") as log_file:
-                log_file.write("] cooking new artifact\n")
+                log_file.write("cook artifact miss, cooking new: artifact\n")
 
             with patch.object(run_tests, "log_pattern",
                               return_value=os.path.join(directory, "*.log")):
@@ -158,9 +158,8 @@ class RunTestsCommandTest(unittest.TestCase):
                 log_file.write("initial log\n")
             previous_sizes = {log: os.path.getsize(log)}
             with open(log, "a") as log_file:
-                log_file.write(
-                    "] cooking cooker_request_test_dup: assets/duplicate/contract.bin\n")
-                log_file.write("cook artifact hit\n")
+                log_file.write("cook artifact miss, cooking cooker_request_test_dup:"
+                               " assets/duplicate/contract.bin\n")
 
             with patch.object(run_tests, "log_pattern",
                               return_value=os.path.join(directory, "*.log")):

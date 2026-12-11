@@ -163,7 +163,7 @@ public:
         {
             if (frames_ > 0)
             {
-                Log(Info, "Render graph profile restarts after {} frames: the graph changed", frames_);
+                Log(Debug, "Render graph profile restarts after {} frames: the graph changed", frames_);
             }
             structure_ = std::move(structure);
             cpu_ms_.assign(dump.at("passes").size(), {});
@@ -376,7 +376,7 @@ void RenderFramework::OnFrameBufferResize(int width, int height)
         return;
     }
 
-    Log(Info, "Frame buffer resize [{}, {}]", width, height);
+    Log(Debug, "Frame buffer resize [{}, {}]", width, height);
     renderer_->OnFrameBufferResize(width, height);
 }
 
@@ -624,7 +624,7 @@ void RenderFramework::ProcessScreenshotRequest()
     active_screenshot_ = std::move(screenshot_queue_.front());
     screenshot_queue_.pop();
 
-    Log(Info, "Screenshot requested: {}", active_screenshot_->GetName());
+    Log(Debug, "Screenshot requested: {}", active_screenshot_->GetName());
     // the next graph reads the screenshot back, and its dump is saved before the readback completes
     if (active_screenshot_->DumpsGraph())
     {

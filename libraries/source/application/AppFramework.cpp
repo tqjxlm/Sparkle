@@ -48,7 +48,7 @@ static void ClearScreenshots()
     {
         if (fm->IsRegularFile(entry))
         {
-            Log(Info, "Removing {}", entry.path.filename().string());
+            Log(Debug, "Removing {}", entry.path.filename().string());
             fm->Remove(entry);
         }
     }

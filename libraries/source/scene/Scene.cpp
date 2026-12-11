@@ -174,7 +174,7 @@ void Scene::RecreateRenderProxy()
     // once
     ASSERT(ThreadManager::IsInRenderThread());
 
-    Log(Info, "Recreating render proxy for the whole scene");
+    Log(Debug, "Recreating render proxy for the whole scene");
 
     std::vector<RenderableComponent *> renderables;
     root_node_->Traverse([&renderables](SceneNode *node) {

@@ -135,7 +135,6 @@ CookPayload TryLoadManifestEntry(const nlohmann::json &entry, const CookArtifact
         *resolved_hash = entry_hash;
     }
 
-    Log(Info, "cook artifact hit ({}): {}", path_type == PathType::Resource ? "packaged" : "cached", artifact_file);
     return StripHeader(std::move(data));
 }
 
@@ -248,7 +247,7 @@ bool CookArtifactStore::Save(const CookArtifactKey &key, const CookPayload &payl
         }
     }
 
-    Log(Info, "saved cook artifact to {}", path);
+    Log(Debug, "saved cook artifact to {}", path);
     return true;
 }
 } // namespace sparkle

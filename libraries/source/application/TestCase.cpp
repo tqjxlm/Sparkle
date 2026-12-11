@@ -29,8 +29,7 @@ template <class T> void EnforceTestConfig(const TestCase &test_case, const std::
         return;
     }
 
-    Log(Info, "Test case '{}' enforces config {}={}", test_case.GetName(), config_name, value);
-    config->Set(value);
+    config->Set(value, test_case.GetConfigChangeReason());
 }
 } // namespace
 

@@ -48,10 +48,9 @@ std::unique_ptr<Pass> CreatePass(RHICommandContext &command_context, const Rende
         }
     }
 
-    Log(Info, "no valid ibl artifact for {}, will cook at runtime", master_key.source_name);
-
     if (allow_gpu_cook)
     {
+        Log(Info, "cook artifact miss, cooking {} on the GPU: {}", master_key.type, master_key.source_name);
         if (make_cook_source)
         {
             pass->SetCookSource(make_cook_source());

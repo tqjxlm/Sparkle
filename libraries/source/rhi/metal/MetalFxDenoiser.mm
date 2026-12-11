@@ -240,7 +240,7 @@ struct MetalFxDenoiser::Impl
         id<MTLFXTemporalDenoisedScaler> new_scaler = [descriptor newTemporalDenoisedScalerWithDevice:device];
         if (!new_scaler)
         {
-            Log(Info, "MetalFX: failed to create temporal denoised scaler");
+            Log(Warn, "MetalFX: failed to create temporal denoised scaler");
             return false;
         }
 

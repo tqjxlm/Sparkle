@@ -169,7 +169,7 @@ void RenderConfig::Validate()
         {
             Log(Warn, "hardware ray tracing not supported. fallback to forward rendering");
             pipeline = GetFallbackRenderMode(pipeline);
-            config_pipeline.Set(Enum2Str<Pipeline>(pipeline));
+            config_pipeline.Set(Enum2Str<Pipeline>(pipeline), "validation");
         }
     }
 
@@ -181,7 +181,7 @@ void RenderConfig::Validate()
     if (render_scale <= 0.f || render_scale > 1.f)
     {
         Log(Warn, "render_scale {} out of range (0, 1]. set to 1", render_scale);
-        config_render_scale.Set(1.f);
+        config_render_scale.Set(1.f, "validation");
         render_scale = 1.f;
     }
 
@@ -218,9 +218,7 @@ void RenderConfig::FitToFrameBuffer(int width, int height)
         return;
     }
 
-    config_width.Set(output_width);
-    config_height.Set(output_height);
-
-    Log(Info, "View size [{}, {}]", image_width, image_height);
+    config_width.Set(output_width, "frame buffer");
+    config_height.Set(output_height, "frame buffer");
 }
 } // namespace sparkle

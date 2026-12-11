@@ -113,7 +113,7 @@ CookResult ExecuteAndStore(const CookArtifactKey &lookup_key, const Cooker::Cook
         return {.status = CookResult::Status::Ready, .payload = std::move(payload), .source_hash = resolved_hash};
     }
 
-    Log(Info, "cooking {}: {}", key.type, key.source_name);
+    Log(Info, "cook artifact miss, cooking {}: {}", key.type, key.source_name);
     const auto progress_tag = "Cooker::" + GetInFlightKey(key);
     TaskManager::RunInMainThread([job, delivered, progress_tag]() { LogProgress(job, delivered, progress_tag, false); },
                                  false);

@@ -214,10 +214,11 @@ void NrdDenoiser::Initialize(PixelFormat output_format)
         }
     }
 
-    Log(Info, "NRD: pipelines {}/{} created; pool {}+{} textures, cb {}B", ok, desc.pipelinesNum,
+    Log(Debug, "NRD: pipelines {}/{} created; pool {}+{} textures, cb {}B", ok, desc.pipelinesNum,
         desc.permanentPoolSize, desc.transientPoolSize, desc.constantBufferMaxDataSize);
     if (ok != desc.pipelinesNum)
     {
+        Log(Error, "NRD: only {}/{} pipelines created; denoiser stays disabled", ok, desc.pipelinesNum);
         enabled_resources_failed_ = true;
         return;
     }

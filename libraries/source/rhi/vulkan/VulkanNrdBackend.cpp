@@ -210,7 +210,7 @@ bool VulkanNrdBackend::AddPipeline(const CookedPipeline &pipeline)
     CHECK_VK_ERROR(
         vkCreateComputePipelines(context->GetDevice(), VK_NULL_HANDLE, 1, &pipeline_info, nullptr, &nrd_pipeline.pso));
 
-    Log(Info, "VulkanNrdBackend: [{:2}] SRV={} UAV={} samplers={} sets={}", pipelines_.size(),
+    Log(Debug, "VulkanNrdBackend: [{:2}] SRV={} UAV={} samplers={} sets={}", pipelines_.size(),
         nrd_pipeline.srv_bindings.size(), nrd_pipeline.uav_bindings.size(), nrd_pipeline.sampler_bindings.size(),
         nrd_pipeline.set_layouts.size());
 
@@ -315,7 +315,7 @@ void VulkanNrdBackend::AllocateResources(const PoolTexture *permanent, uint32_t 
         CHECK_VK_ERROR(vkCreateDescriptorPool(context->GetDevice(), &pool_info, nullptr, &pool));
     }
 
-    Log(Info, "VulkanNrdBackend: {}+{} pool textures, {} samplers, cb {}B", permanent_count, transient_count,
+    Log(Debug, "VulkanNrdBackend: {}+{} pool textures, {} samplers, cb {}B", permanent_count, transient_count,
         sampler_count, constant_buffer_size);
 }
 
@@ -346,7 +346,7 @@ void VulkanNrdBackend::ResizePools(uint32_t width, uint32_t height)
     }
     pool_layouts_initialized_ = false;
 
-    Log(Info, "VulkanNrdBackend: pool textures at {}x{}", width, height);
+    Log(Debug, "VulkanNrdBackend: pool textures at {}x{}", width, height);
 }
 
 void VulkanNrdBackend::InitializePoolLayouts(VulkanCommandContext &command_context)

@@ -163,7 +163,7 @@ CookJobResult SkyLightCookJob::Execute()
 
     Vector3 sun_direction = q.toRotationMatrix().canonicalEulerAngles(0, 1, 2);
 
-    Log(Info, "sky map cook ok. max brightness {}. max brightness direction {}. sun brightness {}", max_brightness,
+    Log(Debug, "sky map cook ok. max brightness {}. max brightness direction {}. sun brightness {}", max_brightness,
         utilities::VectorToString(utilities::ToDegree(sun_direction)), utilities::VectorToString(sun_brightness));
 
     const size_t face_size = static_cast<size_t>(CubeMapSize) * CubeMapSize * GetPixelSize(PixelFormat::RGBAFloat16);

@@ -100,7 +100,7 @@ void Renderer::OnFrameBufferResize(int width, int height)
 void Renderer::NotifySceneLoaded()
 {
     scene_loaded_ = true;
-    Log(Info, "Renderer notified: scene loaded");
+    Log(Debug, "Renderer notified: scene loaded");
 }
 
 bool Renderer::IsReadyForAutoScreenshot() const

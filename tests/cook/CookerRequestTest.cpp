@@ -380,14 +380,14 @@ private:
 
         const bool previous = rebuild_config->Get();
         job_execute_count_.store(0, std::memory_order_release);
-        rebuild_config->Set(true);
+        rebuild_config->Set(true, GetConfigChangeReason());
 
         auto rebuilt = Cooker::CookNow(lookup_key, [this]() {
             return std::make_shared<TestCookJob>(FallbackKey, &job_execute_count_, nullptr, RebuiltPayload);
         });
         auto unavailable = Cooker::CookNow(lookup_key, []() -> std::shared_ptr<CookJob> { return nullptr; });
 
-        rebuild_config->Set(previous);
+        rebuild_config->Set(previous, GetConfigChangeReason());
 
         bool success = true;
         success &= Expect(job_execute_count_.load(std::memory_order_acquire) == 1,

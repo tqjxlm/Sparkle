@@ -417,7 +417,7 @@ void RHIContext::SetMaxFramesInFlight(unsigned max_frames_in_flight)
     {
         if (max_frames_in_flight != max_frames_in_flight_)
         {
-            Log(Info, "Keeping frames in flight at {} (requested {})", max_frames_in_flight_, max_frames_in_flight);
+            Log(Debug, "Keeping frames in flight at {} (requested {})", max_frames_in_flight_, max_frames_in_flight);
         }
         return;
     }

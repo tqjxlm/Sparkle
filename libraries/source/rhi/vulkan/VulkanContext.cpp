@@ -537,7 +537,7 @@ void VulkanContext::SubmitUploadReplays()
             RHICast<VulkanImage>(replay.image.get())->RecordUploadCopy(scope.GetCommandContext(), replay.staging.get());
         }
     }
-    Log(Info, "copied {} uploads again after their frame", upload_replays_.size());
+    Log(Debug, "copied {} uploads again after their frame", upload_replays_.size());
     submitted_upload_replays_ = std::exchange(upload_replays_, {});
 }
 
