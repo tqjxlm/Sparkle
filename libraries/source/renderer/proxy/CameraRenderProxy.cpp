@@ -2,6 +2,7 @@
 
 #include "core/RenderProxy.h"
 #include "core/math/Utilities.h"
+#include "renderer/denoiser/Reconstruction.h"
 #include "renderer/resource/View.h"
 #include "rhi/RHI.h"
 
@@ -13,7 +14,7 @@ void CameraRenderProxy::Update(RHIContext *rhi, const CameraRenderProxy &camera,
 
     // Capture last frame's view-projection for motion vectors before any recomputation below.
     // view_projection_matrix_ still holds the previous frame's value until OnTransformDirty runs.
-    if (vp_initialized_)
+    if (!camera_cut_)
     {
         prev_view_projection_matrix_ = view_projection_matrix_;
     }
@@ -48,23 +49,32 @@ void CameraRenderProxy::Update(RHIContext *rhi, const CameraRenderProxy &camera,
     if (config.debug_mode != last_debug_rendering_mode)
     {
         pixels_dirty_ = true;
+        history_invalid_ = true;
         last_debug_rendering_mode = config.debug_mode;
     }
 
-    // On the first frame there is no previous view, so seed it with the current one (zero motion).
-    if (!vp_initialized_)
+    if (config.output_image != output_image_)
+    {
+        history_invalid_ = true;
+        output_image_ = config.output_image;
+    }
+
+    // A cut, the first frame included, has no previous view, so seed it with the current one (zero motion).
+    if (camera_cut_)
     {
         prev_view_projection_matrix_ = view_projection_matrix_;
-        vp_initialized_ = 1;
     }
 
     // view matrix is usually dirty
+    const Mat4 jittered_projection = GetJitteredProjectionMatrix();
     ViewUBO view_ubo;
-    view_ubo.view_projection_matrix = view_projection_matrix_;
+    view_ubo.view_projection_matrix = jittered_projection * view_matrix_;
     view_ubo.view_matrix = view_matrix_;
-    view_ubo.projection_matrix = projection_matrix_;
+    view_ubo.projection_matrix = jittered_projection;
     view_ubo.inv_view_matrix = view_matrix_.inverse();
-    view_ubo.inv_projection_matrix = projection_matrix_.inverse();
+    view_ubo.inv_projection_matrix = jittered_projection.inverse();
+    view_ubo.unjittered_view_projection_matrix = view_projection_matrix_;
+    view_ubo.prev_view_projection_matrix = prev_view_projection_matrix_;
     view_ubo.near = near_;
     view_ubo.far = far_;
     view_buffer_->Upload(rhi, &view_ubo);
@@ -79,6 +89,11 @@ void CameraRenderProxy::Update(RHIContext *rhi, const CameraRenderProxy &camera,
         std::min(static_cast<unsigned>(config.max_sample_per_pixel), cumulated_sample_count_ + pending_sample_count_);
 
     pending_sample_count_ = 0;
+}
+
+Mat4 CameraRenderProxy::GetJitteredProjectionMatrix() const
+{
+    return JitterProjection(projection_matrix_, jitter_, scene_resolution_);
 }
 
 void CameraRenderProxy::ClearPixels()
@@ -108,6 +123,7 @@ void CameraRenderProxy::InitRenderResources(RHIContext *rhi, const RenderConfig 
     RenderProxy::InitRenderResources(rhi, config);
 
     need_cpu_frame_buffer_ = config.IsCPURenderMode();
+    output_image_ = config.output_image;
 
     view_buffer_ = rhi->CreateBuffer({.size = sizeof(ViewUBO),
                                       .usages = RHIBuffer::BufferUsage::UniformBuffer,

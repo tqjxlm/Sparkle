@@ -20,6 +20,7 @@
 
 namespace sparkle
 {
+class RGHistoryStore;
 class RGPassTimers;
 class RGTexturePool;
 class RHIContext;
@@ -118,6 +119,18 @@ struct RGTextureDesc
     // Absolute only
     uint32_t width = 0;
     uint32_t height = 0;
+};
+
+// the two imported images of a history key in one graph
+struct RGHistory
+{
+    // written this frame, `previous` next frame
+    RGTexture current;
+    // what `current` held last frame, when `valid`
+    RGTexture previous;
+    // false on the first use of the key, when its desc, resolved size or usages changed, when the graph before did not
+    // use it, and after RGHistoryStore::Invalidate. `previous` then holds nothing usable.
+    bool valid = false;
 };
 
 // a binding member of a shader's ResourceTable that a texture binds to
@@ -458,7 +471,8 @@ concept RGPassSetup =
 class RenderGraph
 {
 public:
-    RenderGraph(RHIContext *rhi, RGTexturePool &pool, const RenderConfig &config);
+    // `history` keeps the images of History across graphs
+    RenderGraph(RHIContext *rhi, RGTexturePool &pool, const RenderConfig &config, RGHistoryStore *history = nullptr);
 
     ~RenderGraph();
 
@@ -472,6 +486,12 @@ public:
     // starts, and the graph writes each pass's resulting state back to it. importing an image again returns the first
     // import's texture and name.
     [[nodiscard]] RGTexture Import(std::string name, const RHIResourceRef<RHIImage> &image);
+
+    // a texture kept across frames under `key`: two images of `desc` with `usages`, ping-ponged by the history store,
+    // imported as `key` (current) and `key`Previous. a pass of this graph must write `current`.
+    [[nodiscard]] RGHistory History(const std::string &key, const RGTextureDesc &desc,
+                                    RHIImage::ImageUsage usages = RHIImage::ImageUsage::ColorAttachment |
+                                                                  RHIImage::ImageUsage::Texture);
 
     // a persistent buffer, imported like an image: planning starts from its tracked access
     [[nodiscard]] RGBuffer Import(std::string name, const RHIResourceRef<RHIBuffer> &buffer);
@@ -562,6 +582,9 @@ private:
     // the index of `buffer`, or of its first import
     uint32_t ImportBuffer(Buffer buffer);
 
+    // the size `desc` resolves to, checked with its format
+    [[nodiscard]] Vector2UInt ResolveSize(const std::string &name, const RGTextureDesc &desc) const;
+
     void Validate() const;
 
     void Cull();
@@ -620,6 +643,7 @@ private:
 
     RHIContext *rhi_;
     RGTexturePool &pool_;
+    RGHistoryStore *history_;
     RenderResolution resolution_;
     bool cull_;
     bool merge_;
@@ -634,6 +658,8 @@ private:
     std::vector<PhysicalPass> physical_passes_;
     std::vector<Texture> textures_;
     std::vector<Buffer> buffers_;
+    // each History taken
+    std::vector<RGHistory> histories_;
     // from the pool's BeginGraph in Compile
     bool pool_serves_ = false;
     bool compiled_ = false;

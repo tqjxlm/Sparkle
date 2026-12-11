@@ -16,12 +16,15 @@ struct UpscalerDesc
     PixelFormat output_format;
 };
 
-// the frame to upscale and the path tracer's primary-hit guides, as textures of the frame's render graph
+// the frame to upscale and its guides, as textures of the frame's render graph at input size
 struct UpscalerInputs
 {
+    // scene-linear HDR
     RGTexture color;
-    RGTexture normal_view_depth;
-    RGTexture motion_hit_metallic;
+    // R32Float device depth: 0 near, 1 far, sky 1
+    RGTexture depth;
+    // .xy is the screen motion (docs/Denoiser.md#motion-vectors-and-jitter), RG16Float or RGBA16Float
+    RGTexture motion;
 };
 
 struct UpscalerFrameData
@@ -36,8 +39,9 @@ struct UpscalerFrameData
     bool reset_history = false;
 };
 
-// One temporal upscaler for the GPU path tracer: reconstructs a frame at input size to output size. It follows a
-// denoiser that serves only scene resolution; a provider that denoises and upscales in one step is a Denoiser instead.
+// One temporal upscaler: reconstructs a frame at input size to output size. It serves the raster pipelines, and the gpu
+// path tracer after a denoiser that serves only scene resolution; a provider that denoises and upscales in one step is
+// a Denoiser instead.
 class Upscaler
 {
 public:
@@ -55,7 +59,8 @@ public:
     virtual void Resize(const Vector2UInt &input_size, const Vector2UInt &output_size) = 0;
 
     // adds the frame's upscaling to `graph` and returns the texture it leaves for display at output size. a provider
-    // whose encoding fails stops being ready, so the next frame selects its fallback.
+    // whose encoding fails stops being ready, so the next frame selects its fallback; one that cannot take the inputs
+    // adds nothing and returns `inputs.color`.
     [[nodiscard]] virtual RGTexture AddTo(RenderGraph &graph, const UpscalerInputs &inputs) = 0;
 };
 } // namespace sparkle

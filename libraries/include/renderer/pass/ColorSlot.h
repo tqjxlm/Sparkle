@@ -13,5 +13,8 @@ struct ColorSlot
     static constexpr uint8_t SceneColor = 1;
     static constexpr uint8_t GBufferPacked = 2;
     static constexpr uint8_t DepthCopy = 3;
+    static constexpr uint8_t Velocity = 4;
+    // a texture a pass keeps for the next frame besides its output
+    static constexpr uint8_t History = 5;
 };
 } // namespace sparkle

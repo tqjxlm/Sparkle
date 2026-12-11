@@ -21,13 +21,13 @@
 * [ ] ray traced shadow
 * [ ] ray traced AO
 * [ ] ray traced reflection
+* [ ] mip LOD bias under `raster_aa`, so jittered textures resolve to output detail: `RHISampler::SamplerAttribute` has no LOD bias and Metal samplers take none, so the material shaders would bias their samples, by log2(render / output) - 1 under an upscaler and slightly below 0 under TAA
 
 ## Render Graph
 
 Each item waits for its first user or for a profile that justifies it.
 
 * [ ] MSAA: a `ResolveTo(src, dst)` access lowered to Vulkan resolve attachments and Metal `MultisampleResolve`, with a memoryless MSAA source
-* [ ] history API: a keyed `graph.History(key, desc) -> {current, previous}` for the first ping-pong user (TAA, temporal AO)
 * [ ] transient mips, layers and cube maps; graph buffers beyond copies (uniform, storage, indirect, transient); Copy passes that blit, clear or generate mips; indirect dispatch
 * [ ] heap aliasing of transients, once dumped transient bytes on mobile justify aliasing barriers and untracked Metal heaps
 * [ ] async compute scheduled from dependency levels, and parallel recording of physical-pass spans into separate command buffers

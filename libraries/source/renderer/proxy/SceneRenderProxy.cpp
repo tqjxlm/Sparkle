@@ -205,10 +205,12 @@ void SceneRenderProxy::Update(RHIContext *rhi, const CameraRenderProxy &camera, 
         sky_changed_ = true;
     }
 
-    // any change to the scene should trigger canvas re-draw since pixel history makes no sense now
+    // a change to what the scene holds invalidates the accumulated pixels and the temporal history. primitives that
+    // only move, below, keep the history, which follows them through the screen motion
     if (!GetPrimitiveChangeList().empty() || !updated_materials_.empty() || sky_changed_)
     {
         camera_->MarkPixelDirty();
+        camera_->MarkHistoryInvalid();
     }
 
     for (auto *material : updated_materials_)
@@ -415,6 +417,7 @@ void SceneRenderProxy::SetCamera(CameraRenderProxy *camera)
     if (camera_)
     {
         camera_->MarkPixelDirty();
+        camera_->MarkCameraCut();
     }
 }
 

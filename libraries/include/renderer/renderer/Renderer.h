@@ -2,6 +2,7 @@
 
 #include "core/math/Types.h"
 #include "renderer/RenderConfig.h"
+#include "renderer/graph/RGHistoryStore.h"
 #include "renderer/graph/RGPassTimers.h"
 #include "renderer/graph/RenderGraph.h"
 #include "renderer/pass/PostChain.h"
@@ -87,6 +88,12 @@ public:
 protected:
     virtual void Update() = 0;
 
+    // advances to the frame's sample offset of the raster view, in pixels with y down, before the scene proxies update
+    [[nodiscard]] virtual Vector2 NextViewJitter()
+    {
+        return Vector2::Zero();
+    }
+
     // reallocates the renderer's persistent resources for `resolution_`, which changed since the last frame
     virtual void OnResize()
     {
@@ -118,5 +125,8 @@ private:
 
     // times the raster passes of the renderer's graphs across frames
     RGPassTimers graph_pass_timers_;
+
+    // the history of the renderer's graphs, invalidated while CameraRenderProxy::IsHistoryInvalid
+    RGHistoryStore graph_history_;
 };
 } // namespace sparkle

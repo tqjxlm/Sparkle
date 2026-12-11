@@ -43,6 +43,10 @@ public:
     // places the camera at a world pose under its parent node, which keeps its transform
     void SetWorldPose(const Vector3 &position, const Rotation &rotation);
 
+    // the next frame does not continue the frames before it, e.g. after a jump to an unrelated pose: temporal history
+    // restarts and the camera has no motion in that frame
+    void MarkCameraCut();
+
 #pragma endregion
 
 #pragma region Attributes
@@ -110,5 +114,7 @@ private:
 
     // the render proxy has not got attribute_ yet
     uint32_t attribute_dirty_ : 1 = 0;
+    // the render proxy has not got the camera cut yet
+    uint32_t camera_cut_dirty_ : 1 = 0;
 };
 } // namespace sparkle

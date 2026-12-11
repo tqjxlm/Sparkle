@@ -1,6 +1,7 @@
 #ifndef VIEW_H_
 #define VIEW_H_
 
+// ViewUBO of renderer/resource/View.h
 struct View
 {
     matrix ViewProjectionMatrix;
@@ -8,6 +9,8 @@ struct View
     matrix ProjectionMatrix;
     matrix InvViewMatrix;
     matrix InvProjectionMatrix;
+    matrix UnjitteredViewProjectionMatrix;
+    matrix PrevViewProjectionMatrix;
     float near;
     float far;
 };

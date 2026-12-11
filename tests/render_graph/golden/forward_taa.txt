@@ -1,0 +1,68 @@
+DirectionalShadow: Raster
+  access ShadowMap DepthWrite clear
+  barrier ShadowMap Undefined->DepthStencilOutput [Sampled(Pixel) -> DepthWrite]
+physical DirectionalShadow, break TargetSizeMismatch, DifferentDepth(SceneDepth), NonLocalRead(ShadowMap)
+  attachment ShadowMap slot depth: Clear (clear) / Store (read by BasePass)
+BasePass: Raster
+  access ShadowMap Sampled(Pixel)
+  access IblBrdf Sampled(Pixel)
+  access IblDiffuse Sampled(Pixel)
+  access IblSpecular Sampled(Pixel)
+  access SceneColor ColorWrite clear
+  access DepthCopy ColorWrite clear
+  access Velocity ColorWrite clear
+  access SceneDepth DepthWrite clear
+  barrier ShadowMap DepthStencilOutput->Read [DepthWrite -> Sampled(Pixel)]
+  barrier SceneColor Undefined->ColorOutput [Sampled(Pixel) -> ColorWrite]
+  barrier DepthCopy Undefined->ColorOutput [Sampled(Pixel) -> ColorWrite]
+  barrier Velocity Undefined->ColorOutput [Sampled(Pixel) -> ColorWrite]
+  barrier SceneDepth Undefined->DepthStencilOutput [DepthWrite -> DepthWrite]
+SkyBox: Raster, step 1
+  access SkyMap Sampled(Pixel)
+  access SceneColor ColorWrite
+  access Velocity ColorWrite
+  access SceneDepth DepthTest
+physical BasePass+SkyBox, break SlotConflict(TaaHistory), NonLocalRead(SceneColor, DepthCopy, Velocity)
+  attachment SceneColor slot 1: Clear (clear) / Store (read by Taa)
+  attachment DepthCopy slot 3: Clear (clear) / Store (read by Taa)
+  attachment Velocity slot 4: Clear (clear) / Store (read by Taa)
+  attachment SceneDepth slot depth: Clear (clear) / DontCare (no later reader)
+Taa: Raster
+  access SceneColor Sampled(Pixel)
+  access DepthCopy Sampled(Pixel)
+  access Velocity Sampled(Pixel)
+  access TaaHistoryPrevious Sampled(Pixel)
+  access TaaHistory ColorWrite
+  barrier SceneColor ColorOutput->Read [ColorWrite -> Sampled(Pixel)]
+  barrier DepthCopy ColorOutput->Read [ColorWrite -> Sampled(Pixel)]
+  barrier Velocity ColorOutput->Read [ColorWrite -> Sampled(Pixel)]
+  barrier TaaHistoryPrevious LocalRead->Read [ColorWrite|PixelLocalRead(Pixel) -> Sampled(Pixel)]
+  barrier TaaHistory Undefined->LocalRead [Sampled(Pixel) -> ColorWrite]
+ToneMapping: Raster, step 1
+  access TaaHistory PixelLocalRead(Pixel) slot 1
+  access Screen ColorWrite
+  barrier in rendering TaaHistory LocalRead->LocalRead [ColorWrite -> PixelLocalRead(Pixel)]
+  barrier Screen Undefined->ColorOutput [Sampled(Pixel) -> ColorWrite]
+physical Taa+ToneMapping, break SlotConflict(BackBuffer), NonLocalRead(Screen)
+  attachment TaaHistory slot 1: DontCare (fully overwritten) / Store (imported)
+  attachment Screen slot 0: DontCare (fully overwritten) / Store (read by Present)
+Present: Raster
+  access Screen Sampled(Pixel)
+  access BackBuffer ColorWrite
+  barrier Screen ColorOutput->Read [ColorWrite -> Sampled(Pixel)]
+  barrier BackBuffer Undefined->ColorOutput [ColorWrite -> ColorWrite]
+physical Present
+  attachment BackBuffer slot 0: DontCare (fully overwritten) / Store (imported)
+ShadowMap: Transient D32 Absolute 1024x1024, physical 0, DirectionalShadow..BasePass, Texture|DepthStencilAttachment
+IblBrdf: Imported, BasePass..BasePass, Texture
+IblDiffuse: Imported, BasePass..BasePass, Texture
+IblSpecular: Imported, BasePass..BasePass, Texture
+SceneColor: Transient RGBAFloat16 Scene, physical 1, BasePass..Taa, Texture|ColorAttachment
+SceneDepth: Transient D32 Scene, physical 4, memoryless, BasePass..SkyBox, DepthStencilAttachment
+Velocity: Transient RGFloat16 Scene, physical 3, BasePass..Taa, Texture|ColorAttachment
+DepthCopy: Transient R32Float Scene, physical 2, BasePass..Taa, Texture|ColorAttachment
+SkyMap: Imported, SkyBox..SkyBox, Texture
+TaaHistory: Imported, Taa..ToneMapping, ColorAttachment|InputAttachment
+TaaHistoryPrevious: Imported, Taa..Taa, Texture
+Screen: Transient B8G8R8A8Srgb Output, physical 5, ToneMapping..Present, Texture|ColorAttachment
+BackBuffer: Imported, Present..Present, ColorAttachment

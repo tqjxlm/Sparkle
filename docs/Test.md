@@ -112,7 +112,7 @@ Screenshot cases compare a headless 1280x720 capture with one published image pe
 | forward  | [external](https://pub-70861c9d28254fff97386336cba96153.r2.dev/sparkle/TestScene_forward.png)  |
 | deferred | [external](https://pub-70861c9d28254fff97386336cba96153.r2.dev/sparkle/TestScene_deferred.png) |
 
-* `--test_case screenshot` writes `screenshots/screenshot.png` under the [external storage path](Run.md#storage) once the scene is loaded and a frame is complete; `multi_frame_screenshot` writes five consecutive frames as `multi_frame_<N>.png`. The UI's Save Screenshot button names files by scene, pipeline and time.
+* `--test_case screenshot` writes `screenshots/screenshot.png` under the [external storage path](Run.md#storage) once the scene is loaded and a frame is complete; `multi_frame_screenshot` writes five frames as `multi_frame_<N>.png`. They are not consecutive: each capture waits for the previous readback, then for a frame on a phase of the 8-frame camera jitter no earlier capture used, so a temporal anti-aliasing that shimmers with the jitter shows it. With a temporal anti-aliasing ([RenderGraph.md](RenderGraph.md#temporal-anti-aliasing)), both test cases capture only after 32 frames of unbroken history, so they show a converged frame. The UI's Save Screenshot button names files by scene, pipeline and time.
 * The path tracer cases (`*_64spp`) stop at 64 samples per pixel so lavapipe can run them in CI, with a threshold that allows for the remaining noise; the converged `cpu_render_static` and `gpu_render_static` are development-only.
 * The maintainer publishes ground truth by uploading `TestScene_<pipeline>.png` captures. A change meant to alter the image fails these cases until then.
 

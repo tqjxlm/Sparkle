@@ -23,4 +23,8 @@ struct ReconstructionPlan
 // the sub-pixel camera jitter of frame `index`, in pixels within [-0.5, 0.5]: a Halton(2, 3) sequence whose period
 // grows with the square of the upscale factor, so the jittered samples cover every output pixel
 [[nodiscard]] Vector2 ComputeJitter(uint32_t index, const Vector2UInt &input_size, const Vector2UInt &output_size);
+
+// `projection` with every sample of an image of `size` pixels moved by `jitter` pixels, y down: the sample of a pixel
+// lies at its center plus the jitter
+[[nodiscard]] Mat4 JitterProjection(const Mat4 &projection, const Vector2 &jitter, const Vector2UInt &size);
 } // namespace sparkle

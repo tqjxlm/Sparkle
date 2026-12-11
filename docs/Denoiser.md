@@ -1,6 +1,6 @@
 # Path-Tracing Denoisers
 
-The gpu path tracer can denoise its frame with NVIDIA NRD (ReBLUR) or Apple's MetalFX temporal denoised scaler, behind the provider-neutral `Denoiser` interface, and upscale it to output resolution with AMD FSR 3.1, behind the `Upscaler` interface. `--denoiser auto` prefers MetalFX where the platform and device support it, then NRD. A provider that fails falls back to NRD, then to the plain progressive accumulator.
+The gpu path tracer can denoise its frame with NVIDIA NRD (ReBLUR) or Apple's MetalFX temporal denoised scaler, behind the provider-neutral `Denoiser` interface, and upscale it to output resolution with AMD FSR 3.1, behind the `Upscaler` interface, which also serves the raster pipelines with FSR or Apple's MetalFX temporal scaler. `--denoiser auto` prefers MetalFX where the platform and device support it, then NRD. A provider that fails falls back to NRD, then to the plain progressive accumulator.
 
 ## Reconstruction Providers
 
@@ -13,6 +13,19 @@ A provider that denoises and upscales in one step (MetalFX) is integrated: it se
 * While a split upscaler follows a denoiser, the path tracer jitters every sample and the primary-hit guides of a frame by one sub-pixel offset from a Halton(2, 3) sequence ([ComputeJitter](../libraries/include/renderer/denoiser/Reconstruction.h)), whose period grows with the square of the upscale factor. The accumulator averages the jitter out over frames, so it still converges to an anti-aliased image. Without a denoiser the upscaler reads the accumulator and nothing is jittered.
 * The denoiser passes the jitter through and leaves temporal stabilization to the upscaler, so NRD's output-side moving average is off. The upscaler is told the jitter scaled by one minus the [handoff](#display-handoff) weight, because its input mixes the jittered denoiser output into the unjittered accumulator by that weight.
 * The upscaler keeps running after the handoff, fed the accumulator: the converged frame is FSR's temporal output of the converged accumulator.
+
+## Motion Vectors and Jitter
+
+Every renderer that produces screen motion or jitters its samples follows one convention, so each provider converts it in one place:
+
+* **Motion** of a pixel is the uv its surface had in the previous frame minus its uv now (`prevUV - curUV`), with uv in [0, 1] and y down, from the unjittered view-projections of both frames; across a camera cut the previous view-projection is the current one, so camera motion is zero there. A point behind the previous camera (clip w <= 0 there) has no previous screen position and gets zero motion. `ScreenMotion` in [motion.h.slang](../shaders/include/motion.h.slang) computes it for the gpu path tracer's guides and the raster pipelines' RG16Float `Velocity` ([Render Graph](RenderGraph.md#renderers)). The sky lies at infinity, so its motion comes from the view direction (w = 0) and only camera rotation moves it.
+* **Jitter** is the frame's sample offset from the pixel center in render pixels, y down: a pixel samples at its center plus the jitter, within [-0.5, 0.5] ([ComputeJitter](../libraries/include/renderer/denoiser/Reconstruction.h)). The raster pipelines jitter only while a temporal pass consumes the frames, through the projection (`JitterProjection`): the view's `view_projection_matrix`, `projection_matrix` and their inverses carry the jitter, so depth reconstruction matches the rasterized depth, while `unjittered_view_projection_matrix` and `prev_view_projection_matrix` serve motion ([View.h](../libraries/include/renderer/resource/View.h)). The shadow map's view is never jittered.
+
+| provider | motion scale                                   | jitter it takes                                                  |
+| -------- | ---------------------------------------------- | ---------------------------------------------------------------- |
+| FSR      | `motionVectorScale` = render size in pixels    | `-jitter`: it places a sample at center minus jitter             |
+| MetalFX  | `motionVectorScaleX/Y` = render size in pixels | `-jitter`: center minus sample ([why](#metalfx-temporal-scaler)) |
+| NRD      | `motionVectorScale` = (1, 1, 0)                | `jitter`: `sampleUv = pixelUv + cameraJitter`                    |
 
 ## Settings
 
@@ -36,7 +49,7 @@ PathTracingDenoiserInputs  owns the six input textures, allocated only while a p
         |
 GPURenderer                selects and keeps the effective providers
         +-- NrdDenoiser       nrd_pack -> ReBLUR -> nrd_resolve
-        |     +-- FsrUpscaler   depth preparation -> FSR 3.1 passes
+        |     +-- FsrUpscaler   DeviceDepth -> FSR 3.1 passes
         +-- MetalFxDenoiser   input preparation -> temporal denoised scaler -> resolve
         |
 ToneMappingPass            displays the last provider's output, then screenshots, UI and present
@@ -48,6 +61,29 @@ ToneMappingPass            displays the last provider's output, then screenshots
 * NRD's and MetalFX's per-stage GPU times go through `PassTimingAggregator` and appear in the log under each provider's tag, e.g. `[NrdPerf]`. FSR's passes are not timed.
 
 Key files: [Denoiser](../libraries/include/renderer/denoiser/Denoiser.h), [DenoiserFactory](../libraries/include/renderer/denoiser/DenoiserFactory.h), [Upscaler](../libraries/include/renderer/upscaler/Upscaler.h), [UpscalerFactory](../libraries/include/renderer/upscaler/UpscalerFactory.h), [ProviderCache](../libraries/include/renderer/denoiser/ProviderCache.h), [PathTracingDenoiserInputs](../libraries/include/renderer/resource/PathTracingDenoiserInputs.h).
+
+## Upscalers
+
+An `Upscaler` reconstructs a frame at input size to output size. The gpu path tracer runs one after its denoiser; the raster pipelines run one in place of a scene-resolution anti-aliasing pass ([raster_aa](RenderGraph.md#temporal-anti-aliasing)). Every provider takes the same inputs ([UpscalerInputs](../libraries/include/renderer/upscaler/Upscaler.h)), all at input size:
+
+| input    | content                                                                                     |
+| -------- | ------------------------------------------------------------------------------------------- |
+| `color`  | scene-linear HDR, jittered                                                                  |
+| `depth`  | R32Float device depth: 0 near, 1 far (not reversed, finite far plane), sky 1                |
+| `motion` | screen motion in `.xy` ([convention](#motion-vectors-and-jitter)), RG16Float or RGBA16Float |
+
+The frame data carries the unjittered projection and the jitter, which each provider converts as the [table](#motion-vectors-and-jitter) lists. No provider takes an exposure input; scene color reaches them at exposure 1.
+
+The gpu path tracer derives the depth from its primary-hit guides in a `DeviceDepth` compute pass ([device_depth.cs.slang](../shaders/ray_trace/device_depth.cs.slang)), which runs only while an upscaler does, and passes the guides' RGBA16Float motion. The raster pipelines pass their `DepthCopy` and `Velocity` ([Render Graph](RenderGraph.md#renderers)).
+
+`CreateUpscaler` ([UpscalerFactory](../libraries/include/renderer/upscaler/UpscalerFactory.h)) returns null for a provider the build or device cannot serve, so the caller falls back:
+
+| provider                                            | `UpscalerProvider` | available                                                |
+| --------------------------------------------------- | ------------------ | -------------------------------------------------------- |
+| [FSR](#fsr)                                         | `Fsr`              | builds with FSR, on every RHI                            |
+| [MetalFX temporal scaler](#metalfx-temporal-scaler) | `MetalFx`          | the native Metal RHI, on a device and OS that support it |
+
+The gpu path tracer never asks for the MetalFX temporal scaler: its `upscaler metalfx` selects the integrated [denoised scaler](#metalfx), and its split upscaler is FSR.
 
 ## Display Handoff
 
@@ -102,10 +138,22 @@ FSR is optional: it is built by default, and `build.py --strip_fsr` (CMake `ENAB
 * Each pass's resource table lists every resource its HLSL declares; the ones a compiled pass does not use are [inactive](Architecture.md#shader-bindings). FfxBackend reports the tables' names to FSR, which matches its resources to them.
 * On Metal, a kernel takes at most 8 read_write textures, and the passes' texture atomics need MSL 3.1 and an Apple6 GPU. AMD's luma pyramid pass binds all six SPD mips but touches only the last one, so [its entry](../shaders/fsr/fsr3upscaler_luma_pyramid.cs.slang) replaces AMD's pass file and declares mip 5 alone; slang would otherwise keep the five unreachable ones.
 * FfxBackend creates FSR's resources as RHI images. A format the RHI lacks (8-bit dual channel, 16-bit snorm, packed 11-11-10, two-channel 32-bit) becomes the closest wider float format. Every job transitions the images it touches to the layout of that use, and clears run as compute dispatches.
-* The inputs are the color, device depth that `fsr_prepare_depth` derives from the guides' view distance, and the guides' motion vectors, which run from the current to the previous position in uv; sky pixels carry the motion of camera rotation alone. FSR places a pixel's sample at its center minus the jitter, so it receives the jitter negated.
+* It reads the [upscaler inputs](#upscalers) as they are: its context flags declare HDR color and depth that grows away from the camera to a finite far plane, and its motion vectors are scaled from uv to render pixels. FSR places a pixel's sample at its center minus the jitter, so it receives the jitter negated.
 * A resolution or render scale change recreates the FSR context, which restarts its history.
 
 Key files: [FsrUpscaler](../libraries/include/renderer/upscaler/fsr/FsrUpscaler.h), [FfxBackend](../libraries/include/renderer/upscaler/fsr/FfxBackend.h).
+
+## MetalFX Temporal Scaler
+
+`MetalFxUpscaler` runs Apple's `MTLFXTemporalScaler` on the [upscaler inputs](#upscalers) as one External pass, without preparation passes. It lives with the Metal backend ([MetalFxUpscaler.mm](../libraries/source/rhi/metal/MetalFxUpscaler.mm)), because MetalFX is reachable only through Objective-C++.
+
+* It is available on the native Metal RHI when the build SDK has the temporal scaler header (not on the iOS Simulator), the OS is macOS 14 or iOS 17 and later, `supportsDevice` accepts the GPU, the upscale factor lies within the device's `supportedInputContentMinScale` and `supportedInputContentMaxScale`, and creating the scaler succeeds. Otherwise it logs one line starting `MetalFX: temporal scaler unsupported` and is not ready, so the caller falls back; the macOS CI runners' paravirtual GPU may take this path. It logs `MetalFX: temporal scaler ready` when it serves.
+* It is created for the raster pipelines' formats: RGBA16Float color, R32Float depth and RG16Float motion. Inputs of another size or format log an error and make it not ready; that frame shows the input color as it is. A graph texture is only known to have the usages of its declared accesses, so a scaler that requires more of an input than the shader read of a sampled access is unsupported.
+* Its depth input is the R32Float device depth itself, with `depthReversed = NO`: Apple's headers constrain the depth texture only to the format the descriptor names, and the denoised scaler takes the same format.
+* The motion scales by the input size to input pixels pointing to the previous position, as MetalFX expects (a surface that moved 10 pixels right and down has motion (-10, -10) at scale 1).
+* Jitter: MetalFX takes the offset from a pixel's sample back to its center. Apple's example (WWDC22 "Boost performance with MetalFX Upscaling") samples at (0.625, 0.78) within the pixel and passes (-0.125, -0.28), center (0.5, 0.5) minus sample, in Metal's pixel coordinates with y down. The engine's jitter is the sample minus the center, y down, so the scaler receives `-jitter`, like FSR.
+* `reset_history` sets the scaler's `reset`, and a reset requested while the scaler does not run carries over to its next frame. Auto exposure is off and no exposure texture is bound: color arrives at exposure 1.
+* The scaler writes its private output outside any shader the graph knows, so the graph declares a storage write and the output has shader-write usage ([TODO](TODO.md)). A resolution or render scale change recreates the scaler and restarts its history.
 
 ## Tests
 
@@ -114,5 +162,5 @@ No CI runner has hardware ray tracing ([CI.md](CI.md#hosted-runner-quirks)), so 
 * [tests/denoiser/run_denoiser_gates.py](../tests/denoiser/run_denoiser_gates.py) runs the gates in one command: converged flicker, fireflies, and motion noise on yaw and pitch. Every gate takes `--denoiser nrd|metalfx` (default `nrd`), `--framework` (default `macos`), and `--config Release|Debug` (default `Release`).
 * [tests/denoiser/denoiser_compare.py](../tests/denoiser/denoiser_compare.py) renders a side-by-side provider table (static noise, flicker and FLIP against a converged reference, motion noise, per-frame cost); `--render_scale` covers reconstruction.
 * The scripts require the `effective pipeline: Gpu` log marker, because a GPU without ray tracing falls back to forward and still exits 0. Motion gates require pairwise distinct captures, so a frozen or black sequence cannot pass.
-* `nrd_probe` checks that every ReBLUR pipeline compiles through `MetalNrdBackend`; `denoiser_handoff` checks the handoff schedule and `reconstruction_plan` the provider pairing and jitter sequence as pure logic, so they run on every triplet.
+* `nrd_probe` checks that every ReBLUR pipeline compiles through `MetalNrdBackend`; `denoiser_handoff` checks the handoff schedule and `reconstruction_plan` the provider pairing, the jitter sequence and the jittered projection as pure logic, so they run on every triplet.
 * `gpu_nrd_fsr_sync_validation` runs NRD followed by FSR under synchronization validation on the software Vulkan runner. It proves the split path encodes cleanly, not that its image is good: judge FSR's quality locally, e.g. `--denoiser nrd --upscaler fsr --render_scale 0.5`.

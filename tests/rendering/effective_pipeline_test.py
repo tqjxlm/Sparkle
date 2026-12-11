@@ -7,13 +7,12 @@ forward and the run still passes, so a case about one pipeline requires the
 """
 
 import argparse
-import glob
 import os
 import sys
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, SCRIPT_DIR)
-from render_test_support import SUPPORTED_FRAMEWORKS, get_logs_dir  # noqa: E402
+from render_test_support import SUPPORTED_FRAMEWORKS, read_latest_log  # noqa: E402
 
 
 def main():
@@ -28,15 +27,13 @@ def main():
                         help="a line the log must not contain (repeatable)")
     args = parser.parse_args()
 
-    logs = glob.glob(os.path.join(get_logs_dir(args.framework), "*.log"))
-    if not logs:
-        print(f"FAIL: no app log in {get_logs_dir(args.framework)}", flush=True)
+    try:
+        log, text = read_latest_log(args.framework)
+    except FileNotFoundError as error:
+        print(f"FAIL: {error}", flush=True)
         return 1
 
-    log = max(logs, key=os.path.getmtime)
     marker = f"effective pipeline: {args.pipeline}"
-    with open(log, errors="replace") as log_file:
-        text = log_file.read()
 
     if marker not in text:
         print(f"FAIL: {log} lacks '{marker}'; the run rendered with another pipeline", flush=True)

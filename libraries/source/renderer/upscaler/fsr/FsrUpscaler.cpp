@@ -3,10 +3,7 @@
 #include "core/Logger.h"
 #include "renderer/upscaler/fsr/FfxBackend.h"
 #include "rhi/RHI.h"
-#include "rhi/RHIBuffer.h"
-#include "rhi/RHIComputePass.h"
 #include "rhi/RHIImage.h"
-#include "rhi/RHIPIpelineState.h"
 #include "rhi/RHIShader.h"
 
 #include <ffx_fsr3upscaler.h>
@@ -188,29 +185,6 @@ constexpr uint32_t ContextFlags = FFX_FSR3UPSCALER_ENABLE_HIGH_DYNAMIC_RANGE;
 constexpr uint32_t CompiledPermutation =
     FSR3UPSCALER_SHADER_PERMUTATION_HDR_COLOR_INPUT | FSR3UPSCALER_SHADER_PERMUTATION_LOW_RES_MOTION_VECTORS;
 
-class FsrPrepareDepthShader : public RHIShaderInfo
-{
-    REGISTGER_SHADER(FsrPrepareDepthShader, RHIShaderStage::Compute, "shaders/fsr/fsr_prepare_depth.cs.slang")
-
-    BEGIN_SHADER_RESOURCE_TABLE(RHIShaderResourceTable)
-
-    USE_SHADER_RESOURCE(ubo, RHIShaderResourceReflection::ResourceType::DynamicUniformBuffer)
-    USE_SHADER_RESOURCE(normalViewDepth, RHIShaderResourceReflection::ResourceType::Texture2D)
-    USE_SHADER_RESOURCE(motionHitMetallic, RHIShaderResourceReflection::ResourceType::Texture2D)
-    USE_SHADER_RESOURCE(outDepth, RHIShaderResourceReflection::ResourceType::StorageImage2D)
-
-    END_SHADER_RESOURCE_TABLE
-
-public:
-    struct UniformBufferData
-    {
-        Mat4 projection;
-        Vector2UInt resolution;
-    };
-};
-
-const Vector3UInt PrepareDepthGroupSize{16u, 16u, 1u};
-
 template <class Shader> RHIResourceRef<RHIShader> CreateFsrShader(RHIContext *rhi)
 {
     return rhi->CreateShader<Shader>();
@@ -280,18 +254,6 @@ namespace sparkle
 {
 FsrUpscaler::FsrUpscaler(RHIContext *rhi, UpscalerDesc desc) : rhi_(rhi), desc_(std::move(desc))
 {
-    depth_shader_ = rhi_->CreateShader<FsrPrepareDepthShader>();
-    depth_pipeline_ = rhi_->CreatePipelineState(RHIPipelineState::PipelineType::Compute, "FsrPrepareDepthPipeline");
-    depth_pipeline_->SetShader<RHIShaderStage::Compute>(depth_shader_);
-    depth_pipeline_->Compile();
-    depth_ubo_ = rhi_->CreateBuffer({.size = sizeof(FsrPrepareDepthShader::UniformBufferData),
-                                     .usages = RHIBuffer::BufferUsage::UniformBuffer,
-                                     .mem_properties = RHIMemoryProperty::None,
-                                     .is_dynamic = true},
-                                    "FsrPrepareDepthUBO");
-    depth_pipeline_->GetShaderResource<FsrPrepareDepthShader>()->ubo().BindResource(depth_ubo_);
-    depth_pass_ = rhi_->CreateComputePass("FsrPrepareDepthPass", false);
-
     Create();
 }
 
@@ -337,22 +299,17 @@ void FsrUpscaler::Create()
     dilated_motion_vectors_ = backend_->CreateImage(shared.dilatedMotionVectors);
     reconstructed_previous_nearest_depth_ = backend_->CreateImage(shared.reconstructedPrevNearestDepth);
 
-    const auto create_image = [this](PixelFormat format, const Vector2UInt &size, const char *name) {
-        return rhi_->CreateImage(
-            {
-                .format = format,
-                .width = size.x(),
-                .height = size.y(),
-                .usages = RHIImage::ImageUsage::Texture | RHIImage::ImageUsage::UAV,
-                .memory_properties = RHIMemoryProperty::DeviceLocal,
-                .mip_levels = 1,
-                .msaa_samples = 1,
-            },
-            name);
-    };
-    depth_ = create_image(PixelFormat::R32Float, desc_.input_size, "FsrDepth");
-    output_ = create_image(desc_.output_format, desc_.output_size, "FsrOutput");
-    depth_pipeline_->GetShaderResource<FsrPrepareDepthShader>()->outDepth().BindResource(depth_->GetDefaultView(rhi_));
+    output_ = rhi_->CreateImage(
+        {
+            .format = desc_.output_format,
+            .width = desc_.output_size.x(),
+            .height = desc_.output_size.y(),
+            .usages = RHIImage::ImageUsage::Texture | RHIImage::ImageUsage::UAV,
+            .memory_properties = RHIMemoryProperty::DeviceLocal,
+            .mip_levels = 1,
+            .msaa_samples = 1,
+        },
+        "FsrOutput");
 
     ready_ = true;
     Log(Info, "FSR: upscaler ready, input [{} x {}], output [{} x {}]", desc_.input_size.x(), desc_.input_size.y(),
@@ -372,7 +329,7 @@ RGTexture FsrUpscaler::AddTo(RenderGraph &graph, const UpscalerInputs &inputs)
 
     const auto output = graph.Import("FsrOutput", output_);
     graph.AddExternalPass("Fsr", [this, inputs, output](RGBuilder &builder) {
-        for (const auto input : {inputs.color, inputs.normal_view_depth, inputs.motion_hit_metallic})
+        for (const auto input : {inputs.color, inputs.depth, inputs.motion})
         {
             builder.Sampled(input, RHIShaderStageMask::Compute);
         }
@@ -384,28 +341,14 @@ RGTexture FsrUpscaler::AddTo(RenderGraph &graph, const UpscalerInputs &inputs)
 
 void FsrUpscaler::Encode(RGExternalContext &context, const UpscalerInputs &inputs)
 {
-    auto &command_context = context.GetCommandContext();
     const auto &size = desc_.input_size;
-    RHIImage *motion = context.GetImage(inputs.motion_hit_metallic);
-
-    auto *depth_resources = depth_pipeline_->GetShaderResource<FsrPrepareDepthShader>();
-    depth_resources->normalViewDepth().BindResource(context.GetImage(inputs.normal_view_depth)->GetDefaultView(rhi_));
-    depth_resources->motionHitMetallic().BindResource(motion->GetDefaultView(rhi_));
-    const FsrPrepareDepthShader::UniformBufferData depth_ubo{.projection = frame_.projection, .resolution = size};
-    depth_ubo_->Upload(rhi_, &depth_ubo);
-    depth_->Transition(command_context, {.target_layout = RHIImageLayout::StorageWrite,
-                                         .after_stage = RHIPipelineStage::ComputeShader,
-                                         .before_stage = RHIPipelineStage::ComputeShader});
-    command_context.BeginComputePass(depth_pass_);
-    command_context.DispatchCompute(depth_pipeline_, {size.x(), size.y(), 1u}, PrepareDepthGroupSize);
-    command_context.EndComputePass(depth_pass_);
 
     FfxFsr3UpscalerDispatchDescription dispatch{};
-    dispatch.commandList = &command_context;
+    dispatch.commandList = &context.GetCommandContext();
     dispatch.color = FfxBackend::Wrap(context.GetImage(inputs.color));
-    dispatch.depth = FfxBackend::Wrap(depth_.get());
-    // the guides' motion vectors run from the current to the previous position in uv, which FSR scales to pixels
-    dispatch.motionVectors = FfxBackend::Wrap(motion);
+    dispatch.depth = FfxBackend::Wrap(context.GetImage(inputs.depth));
+    // the motion runs from the current to the previous position in uv, which FSR scales to pixels
+    dispatch.motionVectors = FfxBackend::Wrap(context.GetImage(inputs.motion));
     dispatch.dilatedDepth = FfxBackend::Wrap(dilated_depth_.get());
     dispatch.dilatedMotionVectors = FfxBackend::Wrap(dilated_motion_vectors_.get());
     dispatch.reconstructedPrevNearestDepth = FfxBackend::Wrap(reconstructed_previous_nearest_depth_.get());

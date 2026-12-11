@@ -4,6 +4,7 @@ forward_render_static,,,,x,x,
 forward_render_static_halfres,,,,,,
 forward_resize,x,x,x,,,x
 deferred_resize,x,x,x,,,x
+forward_taa_resize,,,,,,x
 forward_render_scale_change,x,x,x,x,x,x
 deferred_render_static,x,x,x,x,,x
 deferred_render_static_emulated,,,,,x,
@@ -69,6 +70,20 @@ forward_graph_shape_halfres,,x,,,,x
 deferred_graph_shape,,x,,,,x
 deferred_graph_view_shape,,x,,,,x
 deferred_graph_view_fallback,,x,,,,x
+forward_taa_graph_shape,,x,,,,x
+deferred_taa_graph_shape,,x,,,,x
+forward_velocity_view,,x,,,,x
+deferred_velocity_view,,x,,,,x
+forward_taa_static_velocity,,x,,,,x
+deferred_taa_static_velocity,,,,,,x
+forward_motion_reprojection,,x,x,,,x
+deferred_motion_reprojection,,x,x,,,x
+forward_taa_multi_frame,,x,,,,x
+deferred_taa_multi_frame,,,x,,,x
+deferred_fsr_multi_frame,,,,,,x
+forward_metalfx_multi_frame,,x,,,,
+forward_raster_aa_auto,,,,,,x
+forward_auto_multi_frame,,x,,,,
 render_graph_export,,x,x,,,x
 render_graph_export_profile,,x,x,,,x
 pipeline_switch_pool,,x,x,x,,x
@@ -79,6 +94,8 @@ gpu_sync_validation,,,,,,
 gpu_nrd_fsr_sync_validation,,,,,,x
 gpu_primitive_move_sync_validation,,,,,,x
 cpu_sync_validation,,,,,,x
+forward_taa_sync_validation,,,,,,x
+deferred_fsr_sync_validation,,,,,,x
 surface_loss_recovery,,,,,x,
 window_resize,,,,,x,
 gpu_render_static,,,,,,

@@ -3,6 +3,7 @@
 #include "core/Profiler.h"
 #include "core/ThreadManager.h"
 #include "renderer/graph/RenderGraph.h"
+#include "renderer/proxy/CameraRenderProxy.h"
 #include "renderer/proxy/SceneRenderProxy.h"
 #include "renderer/renderer/CPURenderer.h"
 #include "renderer/renderer/DeferredRenderer.h"
@@ -60,7 +61,8 @@ std::unique_ptr<Renderer> Renderer::CreateRenderer(const RenderConfig &render_co
 Renderer::Renderer(const RenderConfig &render_config, RHIContext *rhi_context, SceneRenderProxy *scene_render_proxy,
                    RGTexturePool &graph_texture_pool)
     : rhi_(rhi_context), scene_render_proxy_(scene_render_proxy), resolution_(render_config.GetResolution()),
-      render_config_(render_config), graph_texture_pool_(graph_texture_pool), graph_pass_timers_(rhi_context)
+      render_config_(render_config), graph_texture_pool_(graph_texture_pool), graph_pass_timers_(rhi_context),
+      graph_history_(rhi_context)
 {
     Log(Info, "View size [{}, {}]", resolution_.output.x(), resolution_.output.y());
 
@@ -83,11 +85,19 @@ void Renderer::Tick()
         OnResize();
     }
 
-    scene_render_proxy_->Update(rhi_, *scene_render_proxy_->GetCamera(), render_config_);
+    auto &camera = *scene_render_proxy_->GetCamera();
+    camera.SetJitter(NextViewJitter());
+    scene_render_proxy_->Update(rhi_, camera, render_config_);
 
     Update();
 
     post_chain_->UpdateFrameData(scene_render_proxy_);
+
+    if (camera.IsHistoryInvalid())
+    {
+        graph_history_.Invalidate();
+        camera.ClearHistoryInvalid();
+    }
 
     scene_render_proxy_->EndUpdate(rhi_);
 }
@@ -125,7 +135,7 @@ std::shared_ptr<const nlohmann::json> Renderer::Render(bool dump)
 
     ASSERT(ThreadManager::IsInRenderThread());
 
-    RenderGraph graph(rhi_, graph_texture_pool_, render_config_);
+    RenderGraph graph(rhi_, graph_texture_pool_, render_config_, &graph_history_);
 
     const auto scene = BuildGraph(graph);
 

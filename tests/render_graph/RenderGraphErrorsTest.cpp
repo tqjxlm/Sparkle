@@ -4,6 +4,7 @@
 #include "core/Logger.h"
 #include "core/task/TaskManager.h"
 #include "renderer/graph/RGError.h"
+#include "renderer/graph/RGHistoryStore.h"
 #include "renderer/graph/RGTexturePool.h"
 #include "renderer/graph/RenderGraph.h"
 #include "renderer/pass/ScreenQuadPass.h"
@@ -179,6 +180,7 @@ private:
             PipelinePass::Create<ErrorQuadPass>(config, rhi, "Quad", Format, ScreenQuadPass::InputFilter::Nearest);
 
         RGTexturePool pool(rhi);
+        RGHistoryStore history(rhi);
 
         // creating and importing
         ExpectError("Empty has no format or size", [&] {
@@ -308,6 +310,43 @@ private:
             RenderGraph second(rhi, pool, config);
             first.Compile();
             second.Compile();
+        });
+        ExpectError("history Accumulated needs a graph with a history store", [&] {
+            RenderGraph graph(rhi, pool, config);
+            std::ignore = graph.History("Accumulated", SceneDesc);
+        });
+        ExpectError("history Accumulated is used twice in one graph", [&] {
+            RenderGraph graph(rhi, pool, config, &history);
+            std::ignore = graph.History("Accumulated", SceneDesc);
+            std::ignore = graph.History("Accumulated", SceneDesc);
+        });
+        ExpectError("a history store serves one graph at a time", [&] {
+            RenderGraph first(rhi, pool, config, &history);
+            RenderGraph second(rhi, pool, config, &history);
+        });
+        ExpectError("history Accumulated is not written", [&] {
+            RenderGraph graph(rhi, pool, config, &history);
+            std::ignore = graph.History("Accumulated", SceneDesc);
+            graph.Compile();
+        });
+        ExpectError("pass Early reads Accumulated before any pass writes it", [&] {
+            RenderGraph graph(rhi, pool, config, &history);
+            const auto accumulated = graph.History("Accumulated", SceneDesc);
+            const auto a = graph.CreateTexture("A", SceneDesc);
+            graph.AddRasterPass("Early", [accumulated, a](RGBuilder &builder) {
+                builder.Sampled(accumulated.current);
+                builder.ColorWrite(a, 0);
+                return [](RGRasterContext &) {};
+            });
+            AddClear(graph, accumulated.current);
+            graph.Compile();
+        });
+        ExpectError("pass Clear writes AccumulatedPrevious, the previous frame of a history", [&] {
+            RenderGraph graph(rhi, pool, config, &history);
+            const auto accumulated = graph.History("Accumulated", SceneDesc);
+            AddClear(graph, accumulated.current);
+            AddClear(graph, accumulated.previous);
+            graph.Compile();
         });
         ExpectError("raster pass Raster has no attachment", [&] {
             RenderGraph graph(rhi, pool, config);

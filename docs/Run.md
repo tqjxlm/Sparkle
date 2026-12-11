@@ -57,6 +57,7 @@ Settings are console variables (cvars), declared in code as `ConfigValue`. Each 
 | `width` / `height`     | 1280 / 720 | output resolution. A window resize sets it: the window size in UI coordinates on desktop, `height` at the window's aspect ratio on mobile                               |
 | `render_scale`         | 1.0        | scene render resolution as a fraction of the output resolution, `(0, 1]`; the scene is upsampled before UI and present                                                  |
 | `debug_mode`           | `Color`    | renderer debug output, one of `RenderConfig::DebugMode` (enum values parse case-insensitively)                                                                          |
+| `raster_aa`            | `off`      | temporal anti-aliasing of Forward and Deferred: `off`, `taa`, `fsr`, `metalfx` or `auto` ([Render Graph](RenderGraph.md#temporal-anti-aliasing))                        |
 | `validation`           | false      | Vulkan validation layer (the packaged config turns it on, see [Test.md](Test.md#validation-layer))                                                                      |
 | `validate_sync`        | false      | Vulkan synchronization validation; needs `validation`                                                                                                                   |
 | `sampler_anisotropy`   | true       | off creates every sampler without anisotropic filtering                                                                                                                 |

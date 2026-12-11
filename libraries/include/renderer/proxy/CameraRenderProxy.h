@@ -83,6 +83,12 @@ public:
         pending_sample_count_ += sample_count;
     }
 
+    // moves the raster view's samples by `jitter` pixels, y down, from the next Update on
+    void SetJitter(const Vector2 &jitter)
+    {
+        jitter_ = jitter;
+    }
+
     [[nodiscard]] RHIResourceRef<RHIBuffer> GetViewBuffer() const
     {
         return view_buffer_;
@@ -91,6 +97,34 @@ public:
     [[nodiscard]] bool NeedClear() const
     {
         return pixels_dirty_;
+    }
+
+    // the view does not continue the frames before it: the proxy renders its first frame, became the active camera or
+    // jumped to an unrelated pose (CameraComponent::MarkCameraCut). the view's previous view-projection is its current
+    // one, so camera motion is zero
+    void MarkCameraCut()
+    {
+        camera_cut_ = 1;
+    }
+
+    // what the pixels show changed while the view continues: temporal history no longer applies
+    void MarkHistoryInvalid()
+    {
+        history_invalid_ = 1;
+    }
+
+    // temporal history does not carry into this frame: a camera cut or MarkHistoryInvalid, never camera motion alone.
+    // it stays set until the renderer consumes it with ClearHistoryInvalid
+    [[nodiscard]] bool IsHistoryInvalid() const
+    {
+        return camera_cut_ || history_invalid_;
+    }
+
+    // also ends the camera cut
+    void ClearHistoryInvalid()
+    {
+        camera_cut_ = 0;
+        history_invalid_ = 0;
     }
 
     [[nodiscard]] auto GetAttribute() const
@@ -123,13 +157,16 @@ public:
         return projection_matrix_;
     }
 
+    // the projection the raster passes draw with: GetProjectionMatrix with the jitter applied
+    [[nodiscard]] Mat4 GetJitteredProjectionMatrix() const;
+
     [[nodiscard]] Mat4 GetViewProjectionMatrix() const
     {
         return view_projection_matrix_;
     }
 
     // The view-projection matrix from the previous frame. Used for screen-space motion vectors
-    // (reprojection) by the denoiser. Equals the current matrix when the camera is static.
+    // (reprojection). Equals the current matrix when the camera is static and across a camera cut.
     [[nodiscard]] Mat4 GetPrevViewProjectionMatrix() const
     {
         return prev_view_projection_matrix_;
@@ -168,6 +205,10 @@ private:
     Mat4 projection_matrix_;
     Mat4 view_projection_matrix_;
     Mat4 prev_view_projection_matrix_;
+    Vector2 jitter_ = Vector2::Zero();
+
+    // the output_image the history belongs to
+    RenderConfig::OutputImage output_image_;
 
     float aspect_ratio_;
     // the scene resolution the projection and the accumulated pixels belong to
@@ -183,6 +224,7 @@ private:
     uint32_t pixels_dirty_ : 1 = 1;
     uint32_t attribute_dirty_ : 1 = 1;
     uint32_t need_cpu_frame_buffer_ : 1 = 0;
-    uint32_t vp_initialized_ : 1 = 0;
+    uint32_t camera_cut_ : 1 = 1;
+    uint32_t history_invalid_ : 1 = 0;
 };
 } // namespace sparkle

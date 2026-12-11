@@ -19,6 +19,7 @@ struct VS_INPUT
 {
     matrix ModelMatrix;
     matrix ModelMatrixInvTranspose;
+    matrix PrevModelMatrix;
 }
 
 [shader("vertex")] MeshPassVSInterpolant shader_main(VS_INPUT input) {
@@ -29,6 +30,11 @@ struct VS_INPUT
     float4 clip_pos = mul(view.ViewProjectionMatrix, world_pos);
 
     output.gl_Position = clip_pos;
+
+#ifdef VELOCITY
+    output.cur_clip = mul(view.UnjitteredViewProjectionMatrix, world_pos);
+    output.prev_clip = mul(view.PrevViewProjectionMatrix, mul(PrevModelMatrix, float4(input.position.xyz, 1.0f)));
+#endif
 
     output.tangent = input.tangent.xyz;
     output.bi_tangent = cross(input.normal, input.tangent.xyz) * input.tangent.w;

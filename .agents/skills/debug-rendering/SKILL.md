@@ -19,7 +19,7 @@ Almost every hard rendering bug is a proxy trusted as ground truth that diverged
 
 ## Capture
 
-* `python3 run.py --framework <framework> --headless true --test_case screenshot [cvars]` writes `screenshots/screenshot.png` under the external storage path ([docs/Run.md](../../../docs/Run.md#storage)). `multi_frame_screenshot` writes five consecutive frames as `multi_frame_<N>.png`, for temporal artifacts.
+* `python3 run.py --framework <framework> --headless true --test_case screenshot [cvars]` writes `screenshots/screenshot.png` under the external storage path ([docs/Run.md](../../../docs/Run.md#storage)). `multi_frame_screenshot` writes five frames on distinct jitter phases as `multi_frame_<N>.png`, for temporal artifacts ([docs/Test.md](../../../docs/Test.md#ground-truth)).
 * Before analysing anything, confirm in the image itself that the expected geometry, pipeline, debug view and cvars took effect.
 * Inspect intermediate passes, not only the final frame: `--render_graph_view <texture>` shows any render graph texture ([docs/RenderGraph.md](../../../docs/RenderGraph.md#viewing-a-texture)), `--debug_mode` selects renderer debug outputs. To read a value that is no texture, write it full-screen from the shader. Undo tone mapping and scale the value out of saturation before reading numbers.
 

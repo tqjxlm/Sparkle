@@ -1,5 +1,6 @@
 #pragma once
 
+#include "io/ImageTypes.h"
 #include "rhi/RHIShader.h"
 
 namespace sparkle
@@ -31,6 +32,13 @@ public:
 protected:
     explicit PipelinePass(RHIContext *ctx) : rhi_(ctx)
     {
+    }
+
+    // the variant of a scene pass's shaders that also write Velocity in `velocity_format` at ColorSlot::Velocity, the
+    // base variant for PixelFormat::Count
+    static std::string GetVelocityVariant(PixelFormat velocity_format)
+    {
+        return velocity_format == PixelFormat::Count ? std::string{} : "VELOCITY";
     }
 
     RHIContext *rhi_;

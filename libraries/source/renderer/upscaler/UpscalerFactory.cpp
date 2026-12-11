@@ -3,6 +3,7 @@
 #include "core/Exception.h"
 #include "core/Logger.h"
 #include "renderer/denoiser/DenoiserConfig.h"
+#include "renderer/upscaler/Upscaler.h"
 #if ENABLE_FSR
 #include "renderer/upscaler/fsr/FsrUpscaler.h"
 #endif
@@ -14,6 +15,10 @@ std::unique_ptr<Upscaler> CreateUpscaler(UpscalerProvider provider, [[maybe_unus
 {
     switch (provider)
     {
+    // auto is a selection policy, not a provider
+    case UpscalerProvider::Off:
+    case UpscalerProvider::Auto:
+        return nullptr;
     case UpscalerProvider::Fsr: {
 #if ENABLE_FSR
         auto upscaler = std::make_unique<FsrUpscaler>(rhi, desc);
@@ -27,11 +32,12 @@ std::unique_ptr<Upscaler> CreateUpscaler(UpscalerProvider provider, [[maybe_unus
         return nullptr;
 #endif
     }
-    // auto is a selection policy and MetalFX an integrated provider, neither a split upscaler
-    case UpscalerProvider::Off:
-    case UpscalerProvider::Auto:
     case UpscalerProvider::MetalFx:
+#if FRAMEWORK_APPLE
+        return CreateMetalFxUpscaler(rhi, desc);
+#else
         return nullptr;
+#endif
     default:
         UnImplemented(provider);
         return nullptr;

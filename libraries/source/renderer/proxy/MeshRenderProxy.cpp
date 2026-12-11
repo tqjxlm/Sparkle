@@ -38,6 +38,22 @@ void MeshRenderProxy::InitRenderResources(RHIContext *rhi, const RenderConfig &c
                               .mem_properties = RHIMemoryProperty::DeviceLocal,
                               .is_dynamic = false},
                              "ModelUBO");
+
+    // a new primitive starts without motion
+    model_matrix_ = GetTransform().GetMatrix();
+}
+
+void MeshRenderProxy::Update(RHIContext *rhi, const CameraRenderProxy &camera, const RenderConfig &config)
+{
+    const bool moved = transform_dirty_;
+
+    PrimitiveRenderProxy::Update(rhi, camera, config);
+
+    // the first frame without movement stops the motion of the last one
+    if (!moved && moving_)
+    {
+        UpdateMatrix(rhi);
+    }
 }
 
 void MeshRenderProxy::UpdateMatrix(RHIContext *rhi)
@@ -50,7 +66,11 @@ void MeshRenderProxy::UpdateMatrix(RHIContext *rhi)
 
     ubo.model_matrix = matrix;
     ubo.model_matrix_inv_transpose = ubo.model_matrix.inverse().transpose();
+    ubo.prev_model_matrix = model_matrix_;
     ubo_->Upload(rhi, &ubo);
+
+    moving_ = ubo.prev_model_matrix != ubo.model_matrix;
+    model_matrix_ = ubo.model_matrix;
 }
 
 void MeshRenderProxy::BuildBVH()

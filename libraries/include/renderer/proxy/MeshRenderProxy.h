@@ -24,12 +24,16 @@ public:
     {
         Mat4 model_matrix;
         Mat4 model_matrix_inv_transpose;
+        // the previous frame's model matrix, for motion vectors
+        Mat4 prev_model_matrix;
     };
 
     explicit MeshRenderProxy(const std::shared_ptr<const Mesh> &raw_mesh, std::string_view name,
                              const AABB &local_bound);
 
     ~MeshRenderProxy() override;
+
+    void Update(RHIContext *rhi, const CameraRenderProxy &camera, const RenderConfig &config) override;
 
     void InitRenderResources(RHIContext *rhi, const RenderConfig &config) override;
 
@@ -101,5 +105,11 @@ private:
     std::shared_ptr<MeshRenderResource> mesh_resource_;
 
     RHIResourceRef<RHIBuffer> ubo_;
+
+    // the model matrix ubo_ holds as the current one
+    Mat4 model_matrix_;
+
+    // ubo_ holds a previous model matrix other than the current one
+    bool moving_ = false;
 };
 } // namespace sparkle

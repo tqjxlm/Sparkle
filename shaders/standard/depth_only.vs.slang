@@ -7,6 +7,7 @@
 {
     matrix ModelMatrix;
     matrix ModelMatrixInvTranspose;
+    matrix PrevModelMatrix;
 }
 
 struct VS_INPUT

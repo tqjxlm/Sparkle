@@ -76,6 +76,28 @@ class RayTracingComputeShader : public RHIShaderInfo
     };
 };
 
+// converts the primary-hit guides to the device depth an upscaler reads
+class DeviceDepthComputeShader : public RHIShaderInfo
+{
+    REGISTGER_SHADER(DeviceDepthComputeShader, RHIShaderStage::Compute, "shaders/ray_trace/device_depth.cs.slang")
+
+    BEGIN_SHADER_RESOURCE_TABLE(RHIShaderResourceTable)
+
+    USE_SHADER_RESOURCE(ubo, RHIShaderResourceReflection::ResourceType::DynamicUniformBuffer)
+    USE_SHADER_RESOURCE(normalViewDepth, RHIShaderResourceReflection::ResourceType::Texture2D)
+    USE_SHADER_RESOURCE(motionHitMetallic, RHIShaderResourceReflection::ResourceType::Texture2D)
+    USE_SHADER_RESOURCE(outDepth, RHIShaderResourceReflection::ResourceType::StorageImage2D)
+
+    END_SHADER_RESOURCE_TABLE
+
+public:
+    struct UniformBufferData
+    {
+        Mat4 projection;
+        Vector2UInt resolution;
+    };
+};
+
 GPURenderer::GPURenderer(const RenderConfig &render_config, RHIContext *rhi_context,
                          SceneRenderProxy *scene_render_proxy, RGTexturePool &graph_texture_pool)
     : Renderer(render_config, rhi_context, scene_render_proxy, graph_texture_pool),
@@ -217,10 +239,9 @@ RGTexture GPURenderer::BuildGraph(RenderGraph &graph)
 
             if (frame_upscaler_)
             {
-                tone_mapping_input =
-                    frame_upscaler_->AddTo(graph, {.color = tone_mapping_input,
-                                                   .normal_view_depth = denoiser_inputs->normal_view_depth,
-                                                   .motion_hit_metallic = denoiser_inputs->motion_hit_metallic});
+                tone_mapping_input = frame_upscaler_->AddTo(graph, {.color = tone_mapping_input,
+                                                                    .depth = AddDeviceDepth(graph, *denoiser_inputs),
+                                                                    .motion = denoiser_inputs->motion_hit_metallic});
                 displayed_image_ = frame_upscaler_->GetOutput();
             }
         }
@@ -232,6 +253,27 @@ RGTexture GPURenderer::BuildGraph(RenderGraph &graph)
     }
 
     return tone_mapping_input;
+}
+
+RGTexture GPURenderer::AddDeviceDepth(RenderGraph &graph, const DenoiserInputs &inputs)
+{
+    const DeviceDepthComputeShader::UniformBufferData ubo{
+        .projection = scene_render_proxy_->GetCamera()->GetProjectionMatrix(), .resolution = resolution_.scene};
+    device_depth_ubo_->Upload(rhi_, &ubo);
+
+    const auto depth = graph.CreateTexture("DeviceDepth", {.format = PixelFormat::R32Float});
+    graph.AddComputePass("DeviceDepth", device_depth_pass_, [this, inputs, depth](RGBuilder &builder) {
+        using Table = DeviceDepthComputeShader::ResourceTable;
+        builder.Sampled(inputs.normal_view_depth, &Table::normalViewDepth);
+        builder.Sampled(inputs.motion_hit_metallic, &Table::motionHitMetallic);
+        builder.StorageWrite(depth, &Table::outDepth);
+        builder.FullyOverwrites();
+        return [this](RGComputeContext &context) {
+            context.DispatchCompute(device_depth_pipeline_, {resolution_.scene.x(), resolution_.scene.y(), 1u},
+                                    {16u, 16u, 1u});
+        };
+    });
+    return depth;
 }
 
 GPURenderer::~GPURenderer() = default;
@@ -552,6 +594,18 @@ void GPURenderer::InitSceneRenderResources()
 
     // the dummies the tracer binds until the path trace pass declares allocated inputs
     BindDenoiserInputs();
+
+    device_depth_ubo_ = rhi_->CreateBuffer({.size = sizeof(DeviceDepthComputeShader::UniformBufferData),
+                                            .usages = RHIBuffer::BufferUsage::UniformBuffer,
+                                            .mem_properties = RHIMemoryProperty::None,
+                                            .is_dynamic = true},
+                                           "DeviceDepthUBO");
+    device_depth_shader_ = rhi_->CreateShader<DeviceDepthComputeShader>();
+    device_depth_pipeline_ = rhi_->CreatePipelineState(RHIPipelineState::PipelineType::Compute, "DeviceDepthPipeline");
+    device_depth_pipeline_->SetShader<RHIShaderStage::Compute>(device_depth_shader_);
+    device_depth_pipeline_->Compile();
+    device_depth_pipeline_->GetShaderResource<DeviceDepthComputeShader>()->ubo().BindResource(device_depth_ubo_);
+    device_depth_pass_ = rhi_->CreateComputePass("DeviceDepthPass", false);
 
     auto dummy_texture_cube = rhi_->GetOrCreateDummyTexture(RHIImage::Attribute{
         .format = PixelFormat::RGBAFloat16,

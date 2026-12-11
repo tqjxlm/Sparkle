@@ -3,6 +3,7 @@
 #include "application/AppFramework.h"
 #include "core/Logger.h"
 #include "core/task/TaskManager.h"
+#include "renderer/graph/RGHistoryStore.h"
 #include "renderer/graph/RGTexturePool.h"
 #include "renderer/graph/RenderGraph.h"
 #include "renderer/pass/ScreenQuadPass.h"
@@ -20,6 +21,7 @@
 #include <functional>
 #include <memory>
 #include <tuple>
+#include <utility>
 
 namespace sparkle
 {
@@ -2080,8 +2082,88 @@ private:
                "images unused for UnusedGraphsBeforeRelease graphs are released");
     }
 
+    // a history across graphs: each graph reads its previous texture back, then clears its current one, so a valid
+    // previous texture holds what the graph before cleared. it is invalid on first use, after a graph that skips it,
+    // after Invalidate and after a size or usage change, and released once unused for UnusedGraphsBeforeRelease graphs.
+    void HistoryAcrossGraphs(RHIContext *rhi, const RenderConfig &config)
+    {
+        using Usage = RHIImage::ImageUsage;
+        constexpr auto Usages = Usage::ColorAttachment | Usage::TransferSrc;
+        const Vector4 red(1.f, 0.f, 0.f, 1.f);
+        const Vector4 green(0.f, 1.f, 0.f, 1.f);
+        const Vector4 blue(0.f, 0.f, 1.f, 1.f);
+
+        RGTexturePool pool(rhi);
+        RGHistoryStore store(rhi);
+        // returns whether the previous texture was valid, and the buffer it was read back into. `fresh` images start
+        // undefined; otherwise the previous image is where the graph before cleared and the current one where it read
+        // back.
+        const auto frame = [this, rhi, &pool, &store, &config](const RenderConfig &frame_config, Usage usages,
+                                                               const Vector4 &color, bool fresh,
+                                                               const std::string &what) {
+            auto readback = CreateReadbackBuffer(rhi, config);
+            RenderGraph graph(rhi, pool, frame_config, &store);
+            const auto history = graph.History("Accumulated", Rgba8Scene, usages);
+            AddReadback(graph, history.previous, readback);
+            AddClear(graph, "Accumulate", history.current, 0, color);
+            Run(rhi, graph,
+                {
+                    "Readback: Copy",
+                    fresh ? "  barrier AccumulatedPrevious Undefined->TransferSrc [None -> CopySrc]"
+                          : "  barrier AccumulatedPrevious ColorOutput->TransferSrc [ColorWrite -> CopySrc]",
+                    "  barrier after Readback [CopyDst -> HostRead]",
+                    "Accumulate: Raster",
+                    fresh ? "  barrier Accumulated Undefined->ColorOutput [None -> ColorWrite]"
+                          : "  barrier Accumulated Undefined->ColorOutput [CopySrc -> ColorWrite]",
+                    "  attachment Accumulated slot 0: Clear (clear) / Store (imported)",
+                },
+                "history " + what);
+            return std::pair(history.valid, readback);
+        };
+        const auto skip = [rhi, &pool, &store, &config] {
+            RenderGraph graph(rhi, pool, config, &store);
+            graph.Compile();
+        };
+
+        auto [valid, readback] = frame(config, Usages, red, true, "first use");
+        Expect(!valid, "a history is invalid on its first use");
+        std::tie(valid, readback) = frame(config, Usages, green, false, "second graph");
+        Expect(valid, "a history the graph before wrote is valid");
+        ExpectTexel(rhi, readback, {255, 0, 0, 255}, "the previous texture holds what the graph before wrote");
+        std::tie(valid, readback) = frame(config, Usages, blue, false, "third graph");
+        Expect(valid, "a history stays valid while every graph writes it");
+        ExpectTexel(rhi, readback, {0, 255, 0, 255}, "the previous texture holds what the last graph wrote");
+
+        skip();
+        std::tie(valid, readback) = frame(config, Usages, red, false, "after a skipping graph");
+        Expect(!valid, "a history the graph before skipped is invalid");
+
+        store.Invalidate();
+        std::tie(valid, readback) = frame(config, Usages, green, false, "after invalidation");
+        Expect(!valid, "an invalidated history is invalid");
+        std::tie(valid, readback) = frame(config, Usages, blue, false, "written after invalidation");
+        Expect(valid, "a history written after invalidation is valid again");
+        ExpectTexel(rhi, readback, {0, 255, 0, 255},
+                    "the previous texture holds what the graph after invalidation wrote");
+
+        auto full_resolution = config;
+        full_resolution.render_scale = 1.f;
+        std::tie(valid, readback) = frame(full_resolution, Usages, red, true, "resized");
+        Expect(!valid, "a history whose size changed is invalid");
+        std::tie(valid, readback) = frame(full_resolution, Usages | Usage::Texture, green, true, "with new usages");
+        Expect(!valid, "a history whose usages changed is invalid");
+
+        for (auto i = 1u; i < RGHistoryStore::UnusedGraphsBeforeRelease; i++)
+        {
+            skip();
+        }
+        Expect(store.GetKeyCount() == 1, "a recently used history stays");
+        skip();
+        Expect(store.GetKeyCount() == 0, "a history unused for UnusedGraphsBeforeRelease graphs is released");
+    }
+
     // each step runs in its own frame, so the next-frame reuse steps are consecutive frames
-    static constexpr std::array<Step, 27> Steps{
+    static constexpr std::array<Step, 28> Steps{
         &RenderGraphCompileTest::ClearSampleReadback,
         &RenderGraphCompileTest::DeclaredBinding,
         &RenderGraphCompileTest::Placeholder,
@@ -2108,6 +2190,7 @@ private:
         &RenderGraphCompileTest::NextFrameReuse,
         &RenderGraphCompileTest::NextFrameReuse,
         &RenderGraphCompileTest::ReleaseUnused,
+        &RenderGraphCompileTest::HistoryAcrossGraphs,
         &RenderGraphCompileTest::ScreenInputFilter,
     };
 
