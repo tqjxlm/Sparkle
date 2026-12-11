@@ -15,7 +15,8 @@ public:
     struct UniformBufferData
     {
         float shadow_depth_bias = 1e-6f;
-        float shadow_normal_bias = 0.001f;
+        // in shadow map texels, scaled by the sine of the light angle
+        float shadow_normal_bias = 1.f;
         alignas(16) Vector3 color = Ones;
         alignas(16) Vector3 direction = {0, std::cos(utilities::ToRadian(20.f)), std::sin(utilities::ToRadian(45.f))};
         Mat4 shadow_matrix;
