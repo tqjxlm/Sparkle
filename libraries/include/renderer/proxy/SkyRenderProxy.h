@@ -21,7 +21,7 @@ public:
         alignas(16) Vector3 color = Zeros;
     };
 
-    // what passes sample the sky map, and the environment maps the IBL cooks integrate, with
+    // what passes sample the sky map with
     static constexpr RHISampler::SamplerAttribute SkyMapSampler{
         .address_mode = RHISampler::SamplerAddressMode::Repeat,
         .filtering_method_min = RHISampler::FilteringMethod::Linear,

@@ -11,6 +11,7 @@
 
 namespace sparkle
 {
+class Image2DCube;
 class RenderGraph;
 struct RGTexture;
 
@@ -18,6 +19,15 @@ struct RGTexture;
 class IBLPass : public PipelinePass
 {
 public:
+    // how the environment cooks read their cook source: trilinear over its whole mip chain
+    static constexpr RHISampler::SamplerAttribute CookSourceSampler{
+        .address_mode = RHISampler::SamplerAddressMode::ClampToEdge,
+        .filtering_method_min = RHISampler::FilteringMethod::Linear,
+        .filtering_method_mag = RHISampler::FilteringMethod::Linear,
+        .filtering_method_mipmap = RHISampler::FilteringMethod::Linear,
+        .max_lod = RHISampler::SamplerAttribute::UnclampedLod,
+        .enable_anisotropy = false};
+
     IBLPass(RHIContext *ctx, const RHIResourceRef<RHIImage> &env_map);
 
     ~IBLPass() override;
@@ -50,6 +60,16 @@ public:
         artifact_ready_callback_ = std::move(callback);
     }
 
+    // uploads the IblCookSource of `environment`, which the environment cooks integrate instead of the sky map
+    [[nodiscard]] static RHIResourceRef<RHIImage> CreateCookSource(RHIContext *rhi, RHICommandContext &command_context,
+                                                                   const Image2DCube &environment);
+
+    // the environment passes need one before their first cook step; the pass releases it once the cook completes
+    void SetCookSource(RHIResourceRef<RHIImage> cook_source)
+    {
+        cook_source_ = std::move(cook_source);
+    }
+
 protected:
     void Complete();
 
@@ -64,6 +84,8 @@ protected:
 
     RHIResourceRef<RHIImage> env_map_;
 
+    RHIResourceRef<RHIImage> cook_source_;
+
     RHIResourceRef<RHIShader> compute_shader_;
 
     RHIResourceRef<RHIComputePass> compute_pass_;
@@ -73,7 +95,7 @@ protected:
     RHIResourceRef<RHIBuffer> cs_ub_;
 
     unsigned sample_count_ = 0;
-    unsigned target_sample_count_ = IblSettings::TargetSampleCount;
+    unsigned target_sample_count_ = IblSettings::EnvironmentSampleCount;
 
 private:
     void Finalize();

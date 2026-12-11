@@ -11,6 +11,7 @@
 #include "renderer/RenderConfig.h"
 #include "renderer/resource/IblCookAccelerator.h"
 #include "renderer/resource/IblCookPlan.h"
+#include "renderer/resource/IblEnvCookJobs.h"
 #include "rhi/RHI.h"
 #include "scene/Scene.h"
 #include "scene/component/light/SkyLight.h"
@@ -23,6 +24,7 @@
 #include <algorithm>
 #include <map>
 #include <set>
+#include <string_view>
 
 namespace sparkle
 {
@@ -44,6 +46,8 @@ struct PendingHdrTranscode
     // the sky map source hash for the sky entry; zero for the IBL entries, whose
     // transcode hash chains from the family sky cube cooked before them
     uint32_t origin_hash = 0;
+    // low-resolution smooth maps (ibl_diffuse) stay RGBAFloat16 so every platform reads identical texels
+    bool compress = true;
 };
 
 // derives the per-family HDR cube artifacts from the fp16 masters the run produced. block
@@ -74,6 +78,20 @@ bool CookHdrTranscodes(const std::vector<PendingHdrTranscode> &pending,
         }
 
         ASSERT_F(origin_hash != 0, "sky transcode must precede the IBL transcodes");
+        if (!entry.compress)
+        {
+            const auto key = HdrCubeTranscodeJob::MakeKey(entry.master_type, family, entry.source_name, origin_hash,
+                                                          entry.master_key.version);
+            if (!CookArtifactStore::Save(key, master))
+            {
+                Log(Error, "failed to save {} for {}", entry.source_name, TextureCompression::GetFamilyName(family));
+                failed = true;
+                return;
+            }
+            family_artifacts[family].insert(CookArtifactStore::GetManifestKey(key));
+            return;
+        }
+
         const auto source_hash = HdrCubeTranscodeJob::MakeSourceHash(origin_hash, entry.master_key.version);
         auto job = std::make_shared<HdrCubeTranscodeJob>(entry.master_type, family, entry.source_name,
                                                          std::move(master), source_hash);
@@ -281,7 +299,9 @@ int RunCookPipeline(const std::vector<std::string> &targets, const std::string &
                 IblCookPlan::CollectEnvironmentJobs(cube, env_jobs);
                 for (auto &job : env_jobs)
                 {
-                    pending_transcodes.push_back({job->GetType(), job->GetSourceName(), MakeCookArtifactKey(*job), 0});
+                    const bool compress = std::string_view(job->GetType()) != IblDiffuseCookJob::Type;
+                    pending_transcodes.push_back(
+                        {job->GetType(), job->GetSourceName(), MakeCookArtifactKey(*job), 0, compress});
                     jobs.push_back(std::move(job));
                 }
                 return true;

@@ -1,7 +1,9 @@
 #include "renderer/pass/IBLPass.h"
 
+#include "io/Image.h"
 #include "io/TextureCompression.h"
 #include "renderer/graph/RenderGraph.h"
+#include "renderer/resource/IblCookSource.h"
 #include "rhi/RHI.h"
 
 #include <cstring>
@@ -14,9 +16,29 @@ IBLPass::IBLPass(RHIContext *ctx, const RHIResourceRef<RHIImage> &env_map) : Pip
 
 IBLPass::~IBLPass() = default;
 
+RHIResourceRef<RHIImage> IBLPass::CreateCookSource(RHIContext *rhi, RHICommandContext &command_context,
+                                                   const Image2DCube &environment)
+{
+    const IblCookSource source(environment);
+
+    RHIImage::Attribute attribute;
+    attribute.format = PixelFormat::RGBAFloat16;
+    attribute.width = source.GetSize();
+    attribute.height = source.GetSize();
+    attribute.mip_levels = static_cast<uint8_t>(source.GetLevelCount());
+    attribute.usages = RHIImage::ImageUsage::Texture | RHIImage::ImageUsage::TransferDst;
+    attribute.type = RHIImage::ImageType::Image2DCube;
+
+    auto image = rhi->CreateImage(attribute, environment.GetName() + "_ibl_cook_source");
+    image->Upload(command_context, reinterpret_cast<const uint8_t *>(source.GetPayload().data()));
+    return image;
+}
+
 void IBLPass::Finalize()
 {
     ASSERT(!is_ready_);
+
+    cook_source_ = nullptr;
 
     auto cooked_ibl_image = ibl_image_;
     // allow_write must stay on: MoltenVK's converting blit into a non-UAV destination

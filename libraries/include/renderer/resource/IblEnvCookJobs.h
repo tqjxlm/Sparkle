@@ -41,9 +41,9 @@ class IblDiffuseCookJob : public IblEnvCookJob
 {
 public:
     static constexpr const char *Type = "ibl_diffuse";
-    static constexpr uint32_t Version = 4;
+    static constexpr uint32_t Version = 6;
     static constexpr uint32_t MapSize = IblSettings::DiffuseMapSize;
-    static constexpr uint32_t TargetSampleCount = IblSettings::TargetSampleCount;
+    static constexpr uint32_t TargetSampleCount = IblSettings::EnvironmentSampleCount;
 
     using IblEnvCookJob::IblEnvCookJob;
 
@@ -69,9 +69,9 @@ class IblSpecularCookJob : public IblEnvCookJob
 {
 public:
     static constexpr const char *Type = "ibl_specular";
-    static constexpr uint32_t Version = 5;
+    static constexpr uint32_t Version = 7;
     static constexpr uint32_t MapSize = IblSettings::SpecularMapSize;
-    static constexpr uint32_t TargetSampleCount = IblSettings::TargetSampleCount;
+    static constexpr uint32_t TargetSampleCount = IblSettings::EnvironmentSampleCount;
     static constexpr uint8_t MipLevelCount = IblSettings::SpecularMipLevelCount;
 
     using IblEnvCookJob::IblEnvCookJob;

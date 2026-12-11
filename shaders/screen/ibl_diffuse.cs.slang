@@ -6,8 +6,8 @@
 {
     uint2 resolution;
     uint max_sample;
-    uint time_seed;
-    float max_brightness;
+    uint sample_offset;
+    uint source_size;
     uint sample_batch;
 }
 
@@ -40,17 +40,15 @@
     float3 batch_radiance = 0.f;
     for (uint sample_index = 0; sample_index < sample_batch; sample_index++)
     {
-        InitRandomBase(pixel.x, pixel.y, time_seed + sample_index);
+        float2 xi = Hammersley(sample_offset + sample_index, max_sample);
 
-        float3 local_w_i = CosineWeightedHemisphere::Sample();
+        float3 local_w_i = CosineWeightedHemisphere::Sample(xi.x, xi.y);
 
         // back to world space
         float3 w_i = normalize(TransformBasisToWorld(local_w_i, u, v, w));
 
-        float3 env_sample = env_map.SampleLevel(env_map_sampler, w_i, 0).rgb;
-
-        env_sample = ClampToLength(env_sample, max_brightness);
-        float3 total_radiance = env_sample;
+        float mip_level = FilteredSampleLod(local_w_i.z * InvPi, max_sample, source_size);
+        float3 total_radiance = env_map.SampleLevel(env_map_sampler, w_i, mip_level).rgb;
 
         // the sampling method we use allow us to skip cos_w_i and InvPi here
         batch_radiance += total_radiance;

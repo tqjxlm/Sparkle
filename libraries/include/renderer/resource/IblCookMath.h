@@ -15,43 +15,30 @@ namespace sparkle::ibl_cook
 {
 constexpr float ShaderPi = std::numbers::pi_v<float>;
 constexpr float ShaderEps = 1e-6f;
+constexpr float ShaderInvPi = std::numbers::inv_pi_v<float>;
 constexpr float ShaderInvSqrt3 = std::numbers::inv_sqrt3_v<float>;
 
-struct ShaderRandom
+inline float RadicalInverseVdC(uint32_t bits)
 {
-    uint32_t state;
+    bits = (bits << 16u) | (bits >> 16u);
+    bits = ((bits & 0x55555555u) << 1u) | ((bits & 0xAAAAAAAAu) >> 1u);
+    bits = ((bits & 0x33333333u) << 2u) | ((bits & 0xCCCCCCCCu) >> 2u);
+    bits = ((bits & 0x0F0F0F0Fu) << 4u) | ((bits & 0xF0F0F0F0u) >> 4u);
+    bits = ((bits & 0x00FF00FFu) << 8u) | ((bits & 0xFF00FF00u) >> 8u);
+    return static_cast<float>(bits) * 2.3283064365386963e-10f;
+}
 
-    ShaderRandom(uint32_t x, uint32_t y, uint32_t seed)
-    {
-        seed += x * 1664525u + y * 214013u;
-        seed ^= seed << 13u;
-        seed ^= seed >> 17u;
-        seed ^= seed << 5u;
-        state = seed;
-    }
+inline Eigen::Vector2f Hammersley(uint32_t index, uint32_t total)
+{
+    return {(static_cast<float>(index) + 0.5f) / static_cast<float>(total), RadicalInverseVdC(index)};
+}
 
-    uint32_t NextUint()
-    {
-        uint32_t prev = state;
-        state = state * 747796405u + 2891336453u;
-        uint32_t word = ((prev >> ((prev >> 28u) + 4u)) ^ prev) * 277803737u;
-        return (word >> 22u) ^ word;
-    }
-
-    float RandomUnit()
-    {
-        return static_cast<float>(NextUint()) / 4294967296.0f;
-    }
-
-    Eigen::Vector2f UnitDisk()
-    {
-        float rand = RandomUnit();
-        float theta = RandomUnit() * 2.0f * ShaderPi;
-
-        float r = std::sqrt(rand);
-        return {r * std::cos(theta), r * std::sin(theta)};
-    }
-};
+inline Eigen::Vector2f UnitDisk(float u1, float u2)
+{
+    const float theta = u2 * 2.0f * ShaderPi;
+    const float r = std::sqrt(u1);
+    return {r * std::cos(theta), r * std::sin(theta)};
+}
 
 inline float SaturateDot(const Vector3 &a, const Vector3 &b)
 {
@@ -88,7 +75,38 @@ inline float SmithGGX(float cos_o, float cos_i, float roughness)
     return 2.f * cos_o * cos_i / (ggx_o + ggx_i + ShaderEps);
 }
 
-inline Vector3 SampleMicroFacetNormal(ShaderRandom &rng, const Vector3 &w_o, float roughness)
+inline float Ndf(float cos_theta, float roughness)
+{
+    float a = roughness * roughness;
+    float a2 = a * a;
+
+    float d = (a2 - 1.f) * cos_theta * cos_theta + 1.f;
+
+    if (a2 < ShaderEps)
+    {
+        return 1.0f / (ShaderPi * ShaderEps);
+    }
+
+    return a2 / (ShaderPi * d * d + ShaderEps);
+}
+
+inline float ReflectionPdf(float roughness, const Vector3 &w_o, const Vector3 &w_m)
+{
+    float o_dot_m = SaturateDot(w_o, w_m);
+    float microfacet_pdf =
+        GeometrySchlickGGX(w_o.z(), roughness) * Ndf(w_m.z(), roughness) * o_dot_m / (w_o.z() + ShaderEps);
+    return microfacet_pdf / (4.f * o_dot_m + ShaderEps);
+}
+
+inline float FilteredSampleLod(float pdf, uint32_t sample_count, uint32_t source_size)
+{
+    float texel_solid_angle =
+        4.f * ShaderPi / (6.f * static_cast<float>(source_size) * static_cast<float>(source_size));
+    float sample_solid_angle = 1.f / (static_cast<float>(sample_count) * pdf + ShaderEps);
+    return std::max(0.5f * std::log2(sample_solid_angle / texel_solid_angle) + 1.f, 0.f);
+}
+
+inline Vector3 SampleMicroFacetNormal(float u1, float u2, const Vector3 &w_o, float roughness)
 {
     float a = roughness * roughness;
 
@@ -96,9 +114,6 @@ inline Vector3 SampleMicroFacetNormal(ShaderRandom &rng, const Vector3 &w_o, flo
     {
         return {0.f, 0.f, 1.f};
     }
-
-    float u1 = rng.RandomUnit();
-    float u2 = rng.RandomUnit();
 
     Vector3 v = Vector3(w_o.x() * a, w_o.y() * a, w_o.z()).normalized();
 
@@ -117,9 +132,9 @@ inline Vector3 SampleMicroFacetNormal(ShaderRandom &rng, const Vector3 &w_o, flo
     return Vector3(a * n.x(), a * n.y(), std::max(0.f, n.z())).normalized();
 }
 
-inline Vector3 CosineWeightedHemisphereSample(ShaderRandom &rng)
+inline Vector3 CosineWeightedHemisphereSample(float u1, float u2)
 {
-    Eigen::Vector2f unit_disk = rng.UnitDisk();
+    Eigen::Vector2f unit_disk = UnitDisk(u1, u2);
 
     float z = std::sqrt(std::max(0.0f, 1.0f - unit_disk.dot(unit_disk)));
 
@@ -187,54 +202,46 @@ inline Vector3 GetDirectionFromCubeMapUV(float u_norm, float v_norm, uint32_t fa
     return direction.normalized();
 }
 
-inline Vector4 CubeTexelSeamless(const Image2DCube &cube, uint32_t face_id, int x, int y)
+// Cube: square faces of GetSize() texels, read through GetTexel(face_id, x, y)
+template <class Cube> Vector4 CubeTexelSeamless(const Cube &cube, uint32_t face_id, int x, int y)
 {
-    const Image2D &face = cube.GetFace(static_cast<Image2DCube::FaceId>(face_id));
-    const int width = static_cast<int>(face.GetWidth());
-    const int height = static_cast<int>(face.GetHeight());
+    const int size = static_cast<int>(cube.GetSize());
 
-    if (x >= 0 && x < width && y >= 0 && y < height)
+    if (x >= 0 && x < size && y >= 0 && y < size)
     {
-        return face.AccessPixel(static_cast<unsigned>(x), static_cast<unsigned>(y));
+        return cube.GetTexel(face_id, static_cast<unsigned>(x), static_cast<unsigned>(y));
     }
 
     // out-of-face tap: resolve it geometrically through the tap's direction, which is what
     // seamless hardware cube filtering effectively does at face edges
     const Vector3 tap_direction =
-        GetDirectionFromCubeMapUV((static_cast<float>(x) + 0.5f) / static_cast<float>(width),
-                                  (static_cast<float>(y) + 0.5f) / static_cast<float>(height), face_id);
+        GetDirectionFromCubeMapUV((static_cast<float>(x) + 0.5f) / static_cast<float>(size),
+                                  (static_cast<float>(y) + 0.5f) / static_cast<float>(size), face_id);
 
     Vector2 uv;
     Image2DCube::FaceId adjacent_face_id;
     Image2DCube::DirectionToTextureCoordinate(tap_direction, uv, adjacent_face_id);
 
-    const Image2D &adjacent_face = cube.GetFace(adjacent_face_id);
-    const int adjacent_width = static_cast<int>(adjacent_face.GetWidth());
-    const int adjacent_height = static_cast<int>(adjacent_face.GetHeight());
+    const auto adjacent_x =
+        std::clamp(static_cast<int>(std::lround(uv.x() * static_cast<float>(size) - 0.5f)), 0, size - 1);
+    const auto adjacent_y =
+        std::clamp(static_cast<int>(std::lround(uv.y() * static_cast<float>(size) - 0.5f)), 0, size - 1);
 
-    const auto adjacent_x = std::clamp(
-        static_cast<int>(std::lround(uv.x() * static_cast<float>(adjacent_width) - 0.5f)), 0, adjacent_width - 1);
-    const auto adjacent_y = std::clamp(
-        static_cast<int>(std::lround(uv.y() * static_cast<float>(adjacent_height) - 0.5f)), 0, adjacent_height - 1);
-
-    return adjacent_face.AccessPixel(static_cast<unsigned>(adjacent_x), static_cast<unsigned>(adjacent_y));
+    return cube.GetTexel(adjacent_face_id, static_cast<unsigned>(adjacent_x), static_cast<unsigned>(adjacent_y));
 }
 
 // hardware texel-center convention (uv * size - 0.5) with seamless edge taps, unlike
 // Image2D::Sample's (size - 1) face-local mapping: the specular mirror mip is a direct
 // env lookup, so both differences show up at high-contrast and border texels
-inline Vector3 SampleCubeHardware(const Image2DCube &cube, const Vector3 &direction)
+template <class Cube> Vector3 SampleCubeHardware(const Cube &cube, const Vector3 &direction)
 {
     Vector2 uv;
     Image2DCube::FaceId face_id;
     Image2DCube::DirectionToTextureCoordinate(direction, uv, face_id);
 
-    const Image2D &face = cube.GetFace(face_id);
-    const int width = static_cast<int>(face.GetWidth());
-    const int height = static_cast<int>(face.GetHeight());
-
-    const float x = uv.x() * static_cast<float>(width) - 0.5f;
-    const float y = uv.y() * static_cast<float>(height) - 0.5f;
+    const auto size = static_cast<float>(cube.GetSize());
+    const float x = uv.x() * size - 0.5f;
+    const float y = uv.y() * size - 0.5f;
 
     const auto x0 = static_cast<int>(std::floor(x));
     const auto y0 = static_cast<int>(std::floor(y));

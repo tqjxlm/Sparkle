@@ -74,12 +74,6 @@ float3 SRGBtoLinear(float3 sRGB)
     return select(cutoff, lower, higher);
 }
 
-float3 ClampToLength(float3 v, float max_length)
-{
-    const float length_v = length(v);
-    return (length_v > max_length) ? v * (max_length / length_v) : v;
-}
-
 float3 GetPossibleMajorAxis(float3 normal)
 {
     if (abs(normal.x) < InvSqrt3)

@@ -1,7 +1,6 @@
 #include "renderer/pass/IBLSpecularPass.h"
 
 #include "renderer/graph/RenderGraph.h"
-#include "renderer/proxy/SkyRenderProxy.h"
 #include "renderer/resource/IblSettings.h"
 #include "rhi/RHI.h"
 
@@ -27,9 +26,9 @@ public:
     {
         Vector2Int resolution;
         uint32_t max_sample;
-        uint32_t time_seed;
+        uint32_t sample_offset;
         float roughness;
-        float max_brightness;
+        uint32_t source_size;
         uint32_t sample_batch;
     };
 };
@@ -65,7 +64,9 @@ void IBLSpecularPass::AddTo(RenderGraph &graph, unsigned samples_per_dispatch)
 {
     ASSERT(!IsReady());
 
-    const auto env_map = graph.Import("SkyMap", env_map_);
+    ASSERT(cook_source_);
+
+    const auto env_map = graph.Import("IblCookSource", cook_source_);
     const auto map = ImportCookingMap(graph, "IblSpecularCook");
 
     const auto remaining_samples = target_sample_count_ - sample_count_;
@@ -75,9 +76,9 @@ void IBLSpecularPass::AddTo(RenderGraph &graph, unsigned samples_per_dispatch)
         .resolution =
             Vector2Int(ibl_image_->GetWidth(current_caching_level_), ibl_image_->GetHeight(current_caching_level_)),
         .max_sample = target_sample_count_,
-        .time_seed = sample_count_ + 1u,
+        .sample_offset = sample_count_,
         .roughness = 1.f / (IblSettings::SpecularMipLevelCount - 1) * current_caching_level_,
-        .max_brightness = IblSettings::MaxEnvironmentBrightness,
+        .source_size = cook_source_->GetWidth(),
         .sample_batch = batch_size,
     };
     cs_ub_->Upload(rhi_, &ubo);
@@ -85,7 +86,7 @@ void IBLSpecularPass::AddTo(RenderGraph &graph, unsigned samples_per_dispatch)
     const auto level = current_caching_level_;
     graph.AddComputePass("CookIblSpecular", compute_pass_, [this, env_map, map, level](RGBuilder &builder) {
         using Table = IBLSpecularMapComputeShader::ResourceTable;
-        builder.Sampled(env_map, &Table::env_map, &Table::env_map_sampler, SkyRenderProxy::SkyMapSampler);
+        builder.Sampled(env_map, &Table::env_map, &Table::env_map_sampler, CookSourceSampler);
         builder.StorageReadWrite(map.Mip(level), &Table::out_cube_map);
         return [this, threads = Vector3UInt(ibl_image_->GetWidth(level), ibl_image_->GetHeight(level), 6u)](
                    RGComputeContext &context) { context.DispatchCompute(pipeline_state_, threads, {16u, 16u, 1u}); };

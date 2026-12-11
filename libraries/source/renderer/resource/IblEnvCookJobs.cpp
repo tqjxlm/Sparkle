@@ -5,6 +5,7 @@
 #include "io/Image.h"
 #include "io/TextureCompression.h"
 #include "renderer/resource/IblCookMath.h"
+#include "renderer/resource/IblCookSource.h"
 
 #include <cstring>
 
@@ -24,13 +25,15 @@ std::string IblEnvCookJob::GetSourceName() const
 
 CookJobResult IblDiffuseCookJob::Execute()
 {
-    using ibl_cook::ClampToLength;
     using ibl_cook::CosineWeightedHemisphereSample;
+    using ibl_cook::FilteredSampleLod;
     using ibl_cook::GetDirectionFromCubeMapUV;
     using ibl_cook::GetLocalAxisFromNormal;
-    using ibl_cook::SampleCubeHardware;
-    using ibl_cook::ShaderRandom;
+    using ibl_cook::Hammersley;
+    using ibl_cook::ShaderInvPi;
     using ibl_cook::TransformBasisToWorld;
+
+    const IblCookSource source(*env_map_);
 
     constexpr unsigned Resolution = MapSize;
     constexpr size_t PixelSize = sizeof(Vector4h);
@@ -38,7 +41,7 @@ CookJobResult IblDiffuseCookJob::Execute()
 
     std::vector<char> payload(6 * face_size);
 
-    TaskManager::ParallelFor(0u, 6 * Resolution, [this, &payload](unsigned row_index) {
+    TaskManager::ParallelFor(0u, 6 * Resolution, [this, &payload, &source](unsigned row_index) {
         const unsigned face_id = row_index / Resolution;
         const unsigned y = row_index % Resolution;
 
@@ -58,16 +61,15 @@ CookJobResult IblDiffuseCookJob::Execute()
 
             for (unsigned sample_index = 0; sample_index < TargetSampleCount; sample_index++)
             {
-                ShaderRandom rng(x, y, 1u + sample_index);
+                const Eigen::Vector2f xi = Hammersley(sample_index, TargetSampleCount);
 
-                Vector3 local_w_i = CosineWeightedHemisphereSample(rng);
+                Vector3 local_w_i = CosineWeightedHemisphereSample(xi.x(), xi.y());
 
                 Vector3 w_i = TransformBasisToWorld(local_w_i, u, v, w).normalized();
 
-                Vector3 env_sample =
-                    ClampToLength(SampleCubeHardware(*env_map_, w_i), IblSettings::MaxEnvironmentBrightness);
+                const float lod = FilteredSampleLod(local_w_i.z() * ShaderInvPi, TargetSampleCount, source.GetSize());
 
-                total += env_sample;
+                total += source.Sample(w_i, lod);
             }
 
             const Vector4 color(total.x() / TargetSampleCount, total.y() / TargetSampleCount,
@@ -109,6 +111,8 @@ CookJobResult IblSpecularCookJob::Execute()
 
     std::vector<char> payload(payload_size);
 
+    const IblCookSource source(*env_map_);
+
     size_t level_offset = 0;
     for (uint8_t level = 0; level < MipLevelCount; level++)
     {
@@ -118,15 +122,15 @@ CookJobResult IblSpecularCookJob::Execute()
 
         TaskManager::ParallelFor(
             0u, 6 * resolution,
-            [this, &payload, level_offset, face_size, resolution, roughness](unsigned row_index) {
-                using ibl_cook::ClampToLength;
+            [this, &payload, &source, level_offset, face_size, resolution, roughness](unsigned row_index) {
+                using ibl_cook::FilteredSampleLod;
                 using ibl_cook::GetDirectionFromCubeMapUV;
-                using ibl_cook::SampleCubeHardware;
                 using ibl_cook::GetLocalAxisFromNormal;
+                using ibl_cook::Hammersley;
                 using ibl_cook::Reflect;
+                using ibl_cook::ReflectionPdf;
                 using ibl_cook::SampleMicroFacetNormal;
                 using ibl_cook::ShaderEps;
-                using ibl_cook::ShaderRandom;
                 using ibl_cook::TransformBasisToWorld;
 
                 const unsigned face_id = row_index / resolution;
@@ -151,10 +155,9 @@ CookJobResult IblSpecularCookJob::Execute()
                     if (roughness * roughness < ShaderEps)
                     {
                         // SampleMicroFacetNormal returns the normal for a perfect mirror without
-                        // consuming randomness, so every sample is this one value. accumulate the
+                        // using the sample coordinates, so every sample is this one value. accumulate the
                         // same way the shader does to keep float rounding identical.
-                        Vector3 env_sample =
-                            ClampToLength(SampleCubeHardware(*env_map_, w_n), IblSettings::MaxEnvironmentBrightness);
+                        Vector3 env_sample = source.Sample(w_n, 0.f);
                         for (unsigned sample_index = 0; sample_index < TargetSampleCount; sample_index++)
                         {
                             total += env_sample;
@@ -164,9 +167,9 @@ CookJobResult IblSpecularCookJob::Execute()
                     {
                         for (unsigned sample_index = 0; sample_index < TargetSampleCount; sample_index++)
                         {
-                            ShaderRandom rng(x, y, 1u + sample_index);
+                            const Eigen::Vector2f xi = Hammersley(sample_index, TargetSampleCount);
 
-                            Vector3 local_w_m = SampleMicroFacetNormal(rng, local_w_o, roughness);
+                            Vector3 local_w_m = SampleMicroFacetNormal(xi.x(), xi.y(), local_w_o, roughness);
                             Vector3 local_w_i = Reflect(-local_w_o, local_w_m);
 
                             if (local_w_i.z() < ShaderEps)
@@ -176,12 +179,10 @@ CookJobResult IblSpecularCookJob::Execute()
 
                             Vector3 w_i = TransformBasisToWorld(local_w_i, u, v, w).normalized();
 
-                            // the shader computes a pdf-based mip level here, but the environment map
-                            // has a single mip so SampleLevel clamps to 0 on the GPU as well
-                            Vector3 env_sample = ClampToLength(SampleCubeHardware(*env_map_, w_i),
-                                                               IblSettings::MaxEnvironmentBrightness);
+                            const float pdf = ReflectionPdf(roughness, local_w_o, local_w_m);
+                            const float lod = FilteredSampleLod(pdf, TargetSampleCount, source.GetSize());
 
-                            total += env_sample;
+                            total += source.Sample(w_i, lod);
                         }
                     }
 
