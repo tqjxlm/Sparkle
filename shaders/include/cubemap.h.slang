@@ -61,4 +61,13 @@ float2 GetCubeMapUVFromDirection(float3 direction, out uint face_id)
     return uv * 0.5f + 0.5f;
 }
 
+// lod of the cube mip whose texels span the solid angle one of `sample_count` samples drawn with `pdf` stands for
+// (filtered importance sampling). source_size is the face size of mip 0
+float FilteredSampleLod(float pdf, uint sample_count, uint source_size)
+{
+    float texel_solid_angle = 4.f * Pi / (6.f * float(source_size) * float(source_size));
+    float sample_solid_angle = 1.f / (float(sample_count) * pdf + Eps);
+    return max(0.5f * log2(sample_solid_angle / texel_solid_angle) + 1.f, 0.f);
+}
+
 #endif // CUBEMAP_H_

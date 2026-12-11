@@ -6,7 +6,7 @@
 [[vk::binding(0, 0)]] cbuffer ubo
 {
     uint2 resolution;
-    uint time_seed;
+    uint sample_offset;
     uint max_sample;
     uint sample_batch;
 }
@@ -29,7 +29,7 @@
     float2 batch_output = 0.f;
     for (uint sample_index = 0; sample_index < sample_batch; sample_index++)
     {
-        InitRandomBase(pixel.x, pixel.y, time_seed + sample_index);
+        float2 xi = Hammersley(sample_offset + sample_index, max_sample);
 
         // enter tangent space of w_n
         // w_n: surface normal
@@ -45,7 +45,7 @@
         // note that the x component is here to make a unit direction, it does not affect the convolution.
         float3 local_w_o = float3(sqrt(max(0.0, 1.0 - cos_o * cos_o)), 0, cos_o);
 
-        float3 local_w_m = SampleMicroFacetNormal(local_w_o, roughness);
+        float3 local_w_m = SampleMicroFacetNormal(local_w_o, roughness, xi.x, xi.y);
         float3 local_w_i = reflect(-local_w_o, local_w_m);
         float i_dot_m = SaturateDot(local_w_m, local_w_i);
 

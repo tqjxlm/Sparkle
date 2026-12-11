@@ -448,6 +448,11 @@
         "description": "The fp16 master sky cube (format, CPU sampling, GPU upload) and the family transcode round-trip including stats carry-over."
     },
     {
+        "name": "ibl_cook_source",
+        "test_case": "ibl_cook_source",
+        "description": "The mip chain the IBL environment cooks sample: per-texel brightness clamp, box filter, trilinear lookup and upload layout."
+    },
+    {
         "name": "scene_load_failure",
         "test_case": "scene_load_failure",
         "description": "Scene async failure propagation for a missing authored sky resource."

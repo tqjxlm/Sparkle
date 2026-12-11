@@ -12,11 +12,11 @@ namespace sparkle
 CookJobResult IblBrdfCookJob::Execute()
 {
     using ibl_cook::GeometrySchlickGGX;
+    using ibl_cook::Hammersley;
     using ibl_cook::Reflect;
     using ibl_cook::SampleMicroFacetNormal;
     using ibl_cook::SaturateDot;
     using ibl_cook::ShaderEps;
-    using ibl_cook::ShaderRandom;
     using ibl_cook::SmithGGX;
 
     constexpr unsigned Resolution = MapSize;
@@ -38,9 +38,9 @@ CookJobResult IblBrdfCookJob::Execute()
 
             for (unsigned sample_index = 0; sample_index < TargetSampleCount; sample_index++)
             {
-                ShaderRandom rng(x, y, 1u + sample_index);
+                const Eigen::Vector2f xi = Hammersley(sample_index, TargetSampleCount);
 
-                Vector3 local_w_m = SampleMicroFacetNormal(rng, local_w_o, roughness);
+                Vector3 local_w_m = SampleMicroFacetNormal(xi.x(), xi.y(), local_w_o, roughness);
                 Vector3 local_w_i = Reflect(-local_w_o, local_w_m);
                 float i_dot_m = SaturateDot(local_w_m, local_w_i);
 

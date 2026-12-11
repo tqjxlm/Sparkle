@@ -6,6 +6,7 @@
 #include "core/task/TaskManager.h"
 #include "io/CookTargets.h"
 #include "io/HdrCubeTranscodeJob.h"
+#include "io/Image.h"
 #include "io/TextureCompression.h"
 #include "renderer/RenderConfig.h"
 #include "renderer/pass/IBLBrdfPass.h"
@@ -24,10 +25,12 @@ namespace
 {
 // lookup order: the family transcode (what packaged images and cook-warmed dev pools
 // resolve, keeping every context on the shipped encoding the ground truths reflect), then
-// the fp16 master, then cook the master on a full miss
+// the fp16 master, then cook the master on a full miss. make_cook_source is empty for a pass that integrates no
+// environment
 template <class Pass, class... Args>
 std::unique_ptr<Pass> CreatePass(RHICommandContext &command_context, const RenderConfig &config, bool allow_gpu_cook,
                                  const CookArtifactKey &master_key, const CookArtifactKey &transcode_key,
+                                 const std::function<RHIResourceRef<RHIImage>()> &make_cook_source,
                                  std::function<void()> on_ready, Args &&...args)
 {
     auto pass = std::make_unique<Pass>(std::forward<Args>(args)...);
@@ -49,6 +52,10 @@ std::unique_ptr<Pass> CreatePass(RHICommandContext &command_context, const Rende
 
     if (allow_gpu_cook)
     {
+        if (make_cook_source)
+        {
+            pass->SetCookSource(make_cook_source());
+        }
         pass->SetArtifactReadyCallback(
             [master_key, ready_callback = std::move(on_ready)](std::vector<char> artifact_payload) {
                 CookArtifactStore::Save(master_key, artifact_payload);
@@ -119,14 +126,25 @@ void ImageBasedLighting::InitRenderResources(RHIContext *ctx, const RenderConfig
     };
 
     auto &command_context = *ctx->GetCommandContext();
+
+    // shared by the environment passes that miss their artifacts; they release it once cooked
+    RHIResourceRef<RHIImage> cook_source;
+    const std::function<RHIResourceRef<RHIImage>()> make_cook_source = [&]() {
+        if (!cook_source)
+        {
+            cook_source = IBLPass::CreateCookSource(ctx, command_context, *env_map_cpu_);
+        }
+        return cook_source;
+    };
+
     ibl_brdf_pass_ = CreatePass<IBLBrdfPass>(command_context, config, allow_gpu_cook, MakeCookArtifactKey(*brdf_job),
-                                             {}, on_ready, ctx);
+                                             {}, {}, on_ready, ctx);
     ibl_diffuse_pass_ =
         CreatePass<IBLDiffusePass>(command_context, config, allow_gpu_cook, MakeCookArtifactKey(*diffuse_job),
-                                   transcode_key(*diffuse_job), on_ready, ctx, env_map_);
+                                   transcode_key(*diffuse_job), make_cook_source, on_ready, ctx, env_map_);
     ibl_specular_pass_ =
         CreatePass<IBLSpecularPass>(command_context, config, allow_gpu_cook, MakeCookArtifactKey(*specular_job),
-                                    transcode_key(*specular_job), on_ready, ctx, env_map_);
+                                    transcode_key(*specular_job), make_cook_source, on_ready, ctx, env_map_);
 
     if (!allow_gpu_cook)
     {

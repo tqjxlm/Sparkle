@@ -1,7 +1,6 @@
 #include "renderer/pass/IBLDiffusePass.h"
 
 #include "renderer/graph/RenderGraph.h"
-#include "renderer/proxy/SkyRenderProxy.h"
 #include "renderer/resource/IblSettings.h"
 #include "rhi/RHI.h"
 
@@ -27,8 +26,8 @@ public:
     {
         Vector2Int resolution;
         uint32_t max_sample;
-        uint32_t time_seed;
-        float max_brightness;
+        uint32_t sample_offset;
+        uint32_t source_size;
         uint32_t sample_batch;
     };
 };
@@ -95,7 +94,9 @@ void IBLDiffusePass::AddTo(RenderGraph &graph, unsigned samples_per_dispatch)
 {
     ASSERT(!IsReady());
 
-    const auto env_map = graph.Import("SkyMap", env_map_);
+    ASSERT(cook_source_);
+
+    const auto env_map = graph.Import("IblCookSource", cook_source_);
     const auto map = ImportCookingMap(graph, "IblDiffuseCook");
 
     const auto remaining_samples = target_sample_count_ - sample_count_;
@@ -104,15 +105,15 @@ void IBLDiffusePass::AddTo(RenderGraph &graph, unsigned samples_per_dispatch)
     IBLDiffuseMapComputeShader::UniformBufferData ubo{
         .resolution = Vector2Int(ibl_image_->GetWidth(0), ibl_image_->GetHeight(0)),
         .max_sample = target_sample_count_,
-        .time_seed = sample_count_ + 1u,
-        .max_brightness = IblSettings::MaxEnvironmentBrightness,
+        .sample_offset = sample_count_,
+        .source_size = cook_source_->GetWidth(),
         .sample_batch = batch_size,
     };
     cs_ub_->Upload(rhi_, &ubo);
 
     graph.AddComputePass("CookIblDiffuse", compute_pass_, [this, env_map, map](RGBuilder &builder) {
         using Table = IBLDiffuseMapComputeShader::ResourceTable;
-        builder.Sampled(env_map, &Table::env_map, &Table::env_map_sampler, SkyRenderProxy::SkyMapSampler);
+        builder.Sampled(env_map, &Table::env_map, &Table::env_map_sampler, CookSourceSampler);
         builder.StorageReadWrite(map, &Table::out_cube_map);
         return [this, threads = Vector3UInt(ibl_image_->GetWidth(), ibl_image_->GetHeight(), 6u)](
                    RGComputeContext &context) { context.DispatchCompute(pipeline_state_, threads, {16u, 16u, 1u}); };

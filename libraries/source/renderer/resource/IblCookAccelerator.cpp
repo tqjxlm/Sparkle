@@ -2,6 +2,7 @@
 
 #include "core/Exception.h"
 #include "core/cook/CookJob.h"
+#include "io/Image.h"
 #include "io/TextureCompression.h"
 #include "renderer/graph/RGTexturePool.h"
 #include "renderer/graph/RenderGraph.h"
@@ -83,13 +84,18 @@ CookJobResult DrivePassToCompletion(RHIContext *rhi, std::unique_ptr<IBLPass> pa
     return CookJobResult::Success(std::move(payload));
 }
 
+// the cook source shares the sky map's size, so it also stands in for the sky map the pass sizes its output from.
 // cook jobs run outside any frame, so the upload needs an explicit command buffer scope
-RHIResourceRef<RHIImage> CreateEnvironmentMap(RHIContext *rhi, const Image2DCube *env_map, const std::string &name)
+template <class Pass>
+CookJobResult CookEnvironment(RHIContext *rhi, const Image2DCube &environment, const RenderConfig &config)
 {
-    rhi->BeginCommandBuffer();
-    auto env_rhi = rhi->CreateTextureCube(env_map, name);
+    auto &command_context = rhi->BeginCommandBuffer();
+    auto cook_source = IBLPass::CreateCookSource(rhi, command_context, environment);
     rhi->SubmitCommandBuffer();
-    return env_rhi;
+
+    auto pass = std::make_unique<Pass>(rhi, cook_source);
+    pass->SetCookSource(std::move(cook_source));
+    return DrivePassToCompletion(rhi, std::move(pass), config);
 }
 } // namespace
 
@@ -104,14 +110,12 @@ CookJobResult IblCookAccelerator::TryCook(const CookJob &job, RHIContext *rhi, c
 
     if (const auto *diffuse = dynamic_cast<const IblDiffuseCookJob *>(&job))
     {
-        auto env_rhi = CreateEnvironmentMap(rhi, diffuse->env_map_.get(), diffuse->GetSourceName());
-        return DrivePassToCompletion(rhi, std::make_unique<IBLDiffusePass>(rhi, env_rhi), config);
+        return CookEnvironment<IBLDiffusePass>(rhi, *diffuse->env_map_, config);
     }
 
     if (const auto *specular = dynamic_cast<const IblSpecularCookJob *>(&job))
     {
-        auto env_rhi = CreateEnvironmentMap(rhi, specular->env_map_.get(), specular->GetSourceName());
-        return DrivePassToCompletion(rhi, std::make_unique<IBLSpecularPass>(rhi, env_rhi), config);
+        return CookEnvironment<IBLSpecularPass>(rhi, *specular->env_map_, config);
     }
 
     return CookJobResult::Unsupported();
